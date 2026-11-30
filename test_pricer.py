@@ -2,7 +2,7 @@
 
 import unittest
 from dataclasses import replace
-from math import exp
+from math import exp, pi, sqrt
 
 from pricer import (Option, VolatilitySmile, calibrate_smile, convex_strike_marks,
                     greeks, implied_volatility, interpolate_expiry_volatility, price,
@@ -10,6 +10,19 @@ from pricer import (Option, VolatilitySmile, calibrate_smile, convex_strike_mark
 
 
 class ErrorBandTests(unittest.TestCase):
+    def test_error_bands_reject_invalid_radii_and_overflow(self):
+        from uncertainty import ExpiryErrorBands, ExpiryPricingContext
+
+        for global_radius, segment_radii in (
+            (-0.1, ()), (float("nan"), ()), (0.1, (((True, True, True), float("inf")),))
+        ):
+            with self.subTest(global_radius=global_radius, segment_radii=segment_radii):
+                with self.assertRaisesRegex(ValueError, "radii"):
+                    ExpiryErrorBands(global_radius, segment_radii)
+        with self.assertRaisesRegex(ValueError, "floating-point range"):
+            ExpiryErrorBands(1e308, ()).interval(1, ExpiryPricingContext(100, 100, 7, 0))
+
+
     def test_error_bands_scale_with_spot_and_fall_back_on_sparse_segments(self):
         from uncertainty import ExpiryErrorBands, ExpiryPricingContext
 
@@ -27,6 +40,20 @@ class ErrorBandTests(unittest.TestCase):
 class PricerTests(unittest.TestCase):
     call = Option(100, 100, 0.75, 0.04, 0.015, "call")
     volatility = 0.23
+
+    def test_tiny_volatility_prices_and_greeks_have_defined_behavior(self):
+        option = Option(100, 100, 0.75, 0, 0, "call")
+        tiny = 1e-16
+        expected = 100 * tiny * sqrt(0.75 / (2 * pi))
+        self.assertAlmostEqual(price(option, tiny) / expected, 1, places=12)
+        self.assertAlmostEqual(price(option, tiny, model="binomial") / expected,
+                               1, delta=0.005)
+        smallest = float.fromhex("0x0.0000000000001p-1022")
+        for model in ("black_scholes", "binomial"):
+            with self.subTest(model=model):
+                self.assertGreaterEqual(price(option, smallest, model=model), 0)
+                with self.assertRaisesRegex(ValueError, "too small"):
+                    greeks(option, smallest, model=model)
 
     def test_european_parity_and_bounds(self):
         call = self.call

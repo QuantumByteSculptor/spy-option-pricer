@@ -20,16 +20,20 @@ def evaluate(sessions, dividend_yield):
         daily = defaultdict(list)
         for (days, kind), quotes in groups.items():
             quotes = sorted({q[0]: q for q in quotes}.values())
+            counts["prefiltered_groups"] += 1
+            counts["prefiltered_distinct_quotes"] += len(quotes)
             spot = quotes[0][1]
             anchors = tuple(min(quotes, key=lambda q: abs(q[0] / spot - ratio))
                             for ratio in (0.94 + i * 0.015 for i in range(9)))
             strikes = tuple(q[0] for q in anchors)
             if len(set(strikes)) != 9:
+                counts["groups_without_nine_distinct_anchors"] += 1
                 continue
             anchor_strikes = set(strikes)
             targets = [(k, bid, ask) for k, _, bid, ask in quotes
                        if strikes[0] < k < strikes[-1] and k not in anchor_strikes]
             if not targets:
+                counts["groups_without_held_out_strikes"] += 1
                 continue
             counts["eligible_groups"] += 1
             base = Option(spot, strikes[4], days / 365,
@@ -41,6 +45,7 @@ def evaluate(sessions, dividend_yield):
                 counts["failed_calibration_groups"] += 1
                 continue
             counts["evaluated_groups"] += 1
+            counts["evaluated_held_out_quotes"] += len(targets)
             grid = tuple(k for k, _, _ in targets)
             for size in BUDGETS:
                 smile = VolatilitySmile(fitted.points[::8 // (size - 1)])

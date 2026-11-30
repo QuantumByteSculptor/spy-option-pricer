@@ -1,7 +1,7 @@
 """Vanilla option pricing with a continuous dividend yield."""
 
 from dataclasses import dataclass, replace
-from math import erfc, exp, expm1, isfinite, log, pi, sqrt
+from math import erfc, exp, expm1, isfinite, log, log1p, pi, sqrt
 from sys import float_info
 from typing import Literal
 
@@ -64,6 +64,13 @@ def _discounted_inputs(option):
             option.strike * exp(-option.rate * option.maturity))
 
 
+def _spot_log_ratio(option):
+    difference = option.spot - option.strike
+    if abs(difference) <= option.strike / 2:
+        return log1p(difference / option.strike)
+    return log(option.spot) - log(option.strike)
+
+
 def _d_terms(option, volatility):
     width = volatility * sqrt(option.maturity)
     log_forward_moneyness = (log(option.spot) - log(option.strike)
@@ -122,6 +129,15 @@ def _tree(option, volatility, steps):
     elif scaled_nodes:
         def payoff(exponent):
             return -option.strike * expm1(min(0.0, log_moneyness + exponent))
+    elif steps * width < 1e-8 and abs(spot - option.strike) <= option.strike / 2:
+        # Keep small node moves when spot * exp(exponent) rounds back to spot.
+        log_moneyness = _spot_log_ratio(option)
+        sign = option.sign
+
+        def payoff(exponent):
+            moneyness = log_moneyness + exponent
+            return (sign * option.strike * expm1(moneyness)
+                    if sign * moneyness > 0 else 0.0)
     else:
         def payoff(exponent):
             return option.payoff(spot * exp(exponent))
@@ -159,8 +175,25 @@ def price(option: Option, volatility: float, *, model: Model = "black_scholes",
     if model == "binomial":
         if volatility < _tree_floor(option, steps):
             raise ValueError("CRR requires more steps at this volatility and carry.")
+        if volatility * sqrt(option.maturity / steps) == 0:
+            return _deterministic_price(option, steps)
         return _tree(option, volatility, steps)[0]
+    width = volatility * sqrt(option.maturity)
+    if width == 0:
+        return _deterministic_price(option, steps)
     spot, strike = _discounted_inputs(option)
+    if width < 1e-8:
+        log_forward = (_spot_log_ratio(option)
+                       + (option.rate - option.dividend_yield) * option.maturity)
+        midpoint = log_forward / width
+        if abs(midpoint) < 38:
+            # At this width the CDF difference is its midpoint density times
+            # the width, to floating-point accuracy at ordinary moneyness.
+            density = exp(-midpoint * midpoint / 2) / sqrt(2 * pi)
+            intrinsic_difference = strike * expm1(log_forward)
+            return max(0.0, (spot * density) * width + option.sign * intrinsic_difference
+                       * _normal_cdf(option.sign * (midpoint - width / 2)))
+        return max(0.0, option.sign * (spot - strike))
     d1, d2 = _d_terms(option, volatility)
     sign = option.sign
     return max(0.0, sign * (spot * _normal_cdf(sign * d1)
@@ -174,6 +207,8 @@ def greeks(option: Option, volatility: float, *, model: Model = "black_scholes",
     if not isfinite(volatility) or volatility <= 0 or option.maturity == 0:
         raise ValueError("Greeks require positive finite volatility and maturity.")
     dt = option.maturity / steps if model == "binomial" else option.maturity
+    if volatility * sqrt(dt) < float_info.min:
+        raise ValueError("Volatility is too small to compute finite Greeks reliably.")
     if model == "binomial":
         floor = _tree_floor(option, steps)
         vol_bump = min(0.0001, (volatility - floor) / 2)

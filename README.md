@@ -340,7 +340,20 @@ anchors. A prior-session chain is unnecessary for this same-session test.
 The evaluation covers 93,710 held-out quotes across 127 sessions in 2022
 and 190,241 across 252 sessions in 2024. The independent QQQ check covers
 142,018 held-out quotes across 239 sessions from January 2 through
-December 15, 2025. The nine-quote variant reduced the
+December 15, 2025.
+
+| Sample | Groups after quote filters | Groups scored | Distinct quotes after quote filters | Held-out quotes scored |
+| --- | ---: | ---: | ---: | ---: |
+| SPY 2022 | 2,932 | 2,888 | 184,704 | 93,710 |
+| SPY 2024 | 4,030 | 3,967 | 311,850 | 190,241 |
+| QQQ 2025 | 3,788 | 3,687 | 247,981 | 142,018 |
+
+Prefiltered quote counts include calibration quotes and quotes outside
+the eventual calibration range. The JSON report counts groups excluded
+for insufficient distinct calibration strikes, lack of test strikes,
+or failed implied-volatility calibration.
+
+ The nine-quote variant reduced the
 daily median error versus five quotes on every scored session in both
 periods. On 2024, it also reduced the 90th-percentile absolute error
 from $0.137 to $0.042 per share. All repaired grids passed the reported
@@ -465,8 +478,9 @@ radii. The reproduction report records the fitted radii.
 Prepare the 2024 CSV as described above, then run one command for the
 quote-budget, expiry holdout, error-band, and one-quote refresh figures.
 The output directory receives the PNGs and aggregate JSON used to
-compare methods. Add `--full` for the older smile stress tests and CRR
-benchmarks.
+compare methods. Add `--full` for the older smile stress tests and
+historical quote validations. Run `python3 research/build.py` separately
+to regenerate the CRR convergence and runtime benchmark and the research-note PDF.
 
 ```sh
 python3 research/reproduce.py /path/to/options_sample_2022H2 /tmp/spy-2024.csv --output /tmp/spy-pricer-results

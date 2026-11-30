@@ -32,6 +32,11 @@ class ExpiryErrorBands:
     global_radius: float
     segment_radii: tuple[tuple[tuple[bool, bool, bool], float], ...]
 
+    def __post_init__(self):
+        radii = [self.global_radius, *(radius for _, radius in self.segment_radii)]
+        if any(not isfinite(radius) or radius < 0 for radius in radii):
+            raise ValueError("Error-band radii must be finite and nonnegative.")
+
     def interval(self, mark: float, context: ExpiryPricingContext, *,
                  segmented: bool = False) -> tuple[float, float]:
         if not isfinite(mark) or mark < 0:
@@ -40,7 +45,10 @@ class ExpiryErrorBands:
         if segmented:
             radius = dict(self.segment_radii).get(context.segment, radius)
         width = radius * context.spot
-        return max(0.0, mark - width), mark + width
+        upper = mark + width
+        if not isfinite(upper):
+            raise ValueError("The error band exceeds the floating-point range.")
+        return max(0.0, mark - width), upper
 
     @classmethod
     def fit(cls, observations, *, coverage: float = 0.90,
