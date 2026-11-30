@@ -27,13 +27,13 @@ def daily_rate(curve, maturity):
     return (points[0][1] if maturity < points[0][0] else points[-1][1]) / 100
 
 
-def quote_groups(data, day):
+def quote_groups(data, day, *, ticker="SPY"):
     groups = defaultdict(list)
     for row in csv.DictReader(io.StringIO(data.decode("utf-8-sig"))):
-        if row["underlying"] != "SPY" or row["style"] != "A":
+        if row["underlying"] != ticker or row["style"] != "A":
             continue
         # Exclude nonstandard option roots and quotes without a positive spread.
-        if not row["contract"][3:4].isdigit() or not all(
+        if not row["contract"][len(ticker):len(ticker) + 1].isdigit() or not all(
             row[key] for key in ("bid", "ask", "underlying_close")
         ):
             continue

@@ -144,6 +144,7 @@ The five-point cubic method uses a shape-preserving Hermite interpolant in log s
 | Same-day three-point linear | 53.53% | $0.032 | $0.139 |
 | Same-day five-point linear | 84.58% | $0.010 | $0.037 |
 | Same-day five-point cubic | **91.91%** | **$0.006** | **$0.027** |
+| Same-day five-point cubic with convex repair | **91.91%** | **$0.006** | **$0.027** |
 | Prior-session five-point linear | 11.96% | $0.276 | $0.703 |
 
 ![Matched SPY results for same-day and prior-session volatility, with bid–ask coverage and median and 90th-percentile errors](research/spy-smile-stress-summary.png)
@@ -156,7 +157,7 @@ The five-point cubic fit reduced the daily median absolute error versus five-poi
 
 ![Coverage of the quoted bid–ask range by strike-to-spot ratio and volatility method](research/spy-smile-stress-moneyness.png)
 
-These findings apply to the selected SPY quotes and Black–Scholes. The incremental results are measured on the same historical dataset used to motivate the improvement and have yet to be verified on a separate time period. Data source: [HistoricalData.net](https://historicaldata.net/samples.html).
+These findings apply to the selected SPY quotes and Black–Scholes. The 2022 results use the historical dataset that motivated the improvement. The independent 2024 comparison is reported below. Data source: [HistoricalData.net](https://historicaldata.net/samples.html).
 
 ```sh
 python3 research/stress_smile.py /path/to/options_sample_2022H2 --figures research
@@ -165,3 +166,89 @@ python3 research/stress_smile.py /path/to/options_sample_2022H2 --figures resear
 ### Strike arbitrage checks
 
 The same run checks European price slopes across adjacent held-out strikes and convexity across each consecutive strike triplet. All five methods passed all 81,580 vertical-spread checks. Of 78,870 butterfly checks per method, flat volatility failed 0, three-point linear failed 43, five-point linear failed 18, five-point cubic failed 12, and the prior-session smile failed 28. These are checks on the evaluated grid. They do not establish arbitrage freedom between grid points or across expiries.
+
+
+### Convex repair across underlyings
+
+`convex_strike_marks(option, marks)` takes an ordered European price grid for one
+expiry and option type. It pools decreasing strike slopes with strike-width
+weights, clips them to the vertical-spread bounds, and enforces European
+premium bounds. The output can shift prices at calibration strikes. Linear
+interpolation of the repaired marks preserves convexity within the grid.
+
+The comparison applies the repair to model marks, including marks at the
+calibration strikes. The held-out quotes enter only when scoring the output.
+The source and period are unchanged. KO uses a 3% yield assumption, TSLA uses
+zero, and SPY uses 1.80%.
+
+| Underlying | Sessions | Held-out quotes | Butterfly violations before → after | Bid–ask coverage before → after | Repaired median error / share |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| SPY | 126 | 84,290 | 12 / 78,870 → 0 | 91.91% → 91.91% | $0.0063 |
+| TSLA | 122 | 6,250 | 86 / 4,508 → 0 | 98.93% → 98.93% | $0.0488 |
+| KO | 108 | 1,721 | 0 / 511 → 0 | 97.39% → 97.33% | $0.0109 |
+
+Bid–ask coverage depends on spread width. Compare the raw and repaired methods
+within each underlying. A comparison across tickers also reflects different
+spreads and quote populations.
+
+```sh
+python3 research/stress_smile.py /path/to/options_sample_2022H2 --ticker TSLA --dividend-yield 0
+python3 research/stress_smile.py /path/to/options_sample_2022H2 --ticker KO --dividend-yield 0.03
+```
+
+For validation on another source or time period, supply a CSV of regular
+contracts with columns `date,ticker,expiration,type,strike,spot,bid,ask,rate`.
+Use ISO dates, `call` or `put`, and an annualized decimal rate. The CSV accepts
+one common spot and rate per ticker and session. Include consecutive trading
+sessions for the prior-session comparison.
+
+```sh
+python3 research/stress_smile.py /path/to/independent_quotes.csv --external-csv --ticker SPY
+```
+
+A [separate SPY, QQQ, and IWM historical archive](https://github.com/anahatsingh-ui/options-dataset-hist)
+covers 2024 and other periods. The independent 2024 validation below uses this archive.
+
+
+## Independent validation on SPY in 2024
+
+The unchanged strike-selection, calibration and scoring protocol was rerun on
+**182,307 held-out quotes over 251 sessions**, from January 3 through
+December 31, 2024. The option and underlying data come from the
+[Philipp D. Dubach archive](https://github.com/anahatsingh-ui/options-dataset-hist).
+The join uses unadjusted SPY closes. The rate proxy is the daily
+[three-month Treasury yield from FRED](https://fred.stlouisfed.org/series/DGS3MO),
+carried forward when unavailable that day. This replaces the 2022 sample's
+interpolated Treasury curve. The continuous dividend yield assumption remains 1.80%.
+
+| Volatility input | Prices inside bid–ask | Median absolute error / share | 90th-percentile absolute error / share |
+| --- | ---: | ---: | ---: |
+| Same-day flat ATM | 6.83% | $0.781 | $1.936 |
+| Same-day three-point linear | 25.66% | $0.140 | $0.932 |
+| Same-day five-point linear | 53.89% | $0.037 | $0.196 |
+| Same-day five-point cubic | 72.46% | $0.016 | $0.139 |
+| Same-day five-point cubic with convex repair | 72.27% | $0.017 | $0.143 |
+| Prior-session five-point linear | 19.05% | $0.225 | $0.811 |
+
+![Independent SPY 2024 validation: bid–ask coverage and median and 90th-percentile error by method](research/independent-2024/spy-smile-stress-summary.png)
+
+The unrepaired cubic fit failed 1,652 of 178,506 vertical-spread checks and
+834 of 174,705 butterfly checks. The repaired fit passed all checks at a
+cost of 0.18 percentage points of bid–ask coverage. The repaired method's
+coverage was 91.91% on the 2022 sample and 72.27% here. The direction of the
+improvement over flat volatility replicated, with a different absolute
+level of performance. The source, dates, rate inputs, and quote populations
+differ, so the gap cannot be attributed to one factor.
+
+[Daily error in 2024](research/independent-2024/spy-smile-stress-daily.png) ·
+[Bid–ask coverage by strike-to-spot ratio in 2024](research/independent-2024/spy-smile-stress-moneyness.png)
+
+To reproduce, install DuckDB for the data preparation step. Use the archive's
+SPY `options_2024.parquet` and `underlying_prices.parquet`, together with a
+FRED DGS3MO CSV covering 2024. Install `research/requirements.txt` to generate
+the figures.
+
+```sh
+python3 research/prepare_dubach.py options_2024.parquet underlying_prices.parquet DGS3MO.csv /tmp/spy-2024.csv
+python3 research/stress_smile.py /tmp/spy-2024.csv --external-csv --ticker SPY --figures research/independent-2024
+```

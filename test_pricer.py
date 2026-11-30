@@ -4,7 +4,8 @@ import unittest
 from dataclasses import replace
 from math import exp
 
-from pricer import Option, VolatilitySmile, calibrate_smile, greeks, implied_volatility, price
+from pricer import (Option, VolatilitySmile, calibrate_smile, convex_strike_marks,
+                    greeks, implied_volatility, price)
 
 
 class PricerTests(unittest.TestCase):
@@ -150,6 +151,26 @@ class PricerTests(unittest.TestCase):
             self.assertEqual(values, sorted(values, reverse=lo > hi))
         with self.assertRaisesRegex(ValueError, "outside"):
             smile.volatility(121, interpolation="cubic")
+
+    def test_convex_strike_repair_uses_uneven_strike_widths(self):
+        option = Option(100, 100, 1, 0, 0, "call")
+        marks = ((90, 20), (100, 19), (120, 10), (130, 9.5))
+        repaired = convex_strike_marks(option, marks)
+        self.assertAlmostEqual(repaired[1][1], 20 - 10 / 3)
+        self.assertAlmostEqual(repaired[2][1], 10)
+        self.assertAlmostEqual(repaired[3][1], 9.5)
+        for actual, expected in zip(convex_strike_marks(option, repaired), repaired):
+            self.assertAlmostEqual(actual[1], expected[1])
+
+    def test_convex_strike_repair_enforces_european_bounds(self):
+        put = Option(100, 100, 1, 0, 0, "put")
+        marks = ((90, 0), (100, 4), (120, 40))
+        repaired = convex_strike_marks(put, marks)
+        self.assertEqual(repaired, ((90, 0), (100, 4), (120, 24)))
+        with self.assertRaisesRegex(ValueError, "European"):
+            convex_strike_marks(replace(put, exercise="american"), marks)
+        with self.assertRaisesRegex(ValueError, "distinct"):
+            convex_strike_marks(put, ((90, 1), (90, 2)))
 
     def test_boundary_inputs(self):
         put = replace(self.call, kind="put", spot=80)

@@ -321,3 +321,54 @@ def calibrate_smile(option: Option, premiums: tuple[tuple[float, float], ...], *
                                     model=model, steps=steps))
         for strike, premium in premiums
     ))
+
+
+def convex_strike_marks(option: Option, marks: tuple[tuple[float, float], ...]
+                        ) -> tuple[tuple[float, float], ...]:
+    """Repair European marks for one expiry, keeping the strike grid fixed.
+
+    Pool adjacent decreasing slopes with strike-width weights, clip the
+    resulting slopes to discounted vertical-spread bounds, then choose a
+    level that satisfies the European premium bounds at every knot.
+    """
+    if option.exercise != "european" or len(marks) < 2:
+        raise ValueError("Convex strike repair requires at least two European marks.")
+    if any(not isfinite(k) or not isfinite(value) or k <= 0 or value < 0
+           for k, value in marks):
+        raise ValueError("Strikes and marks must be finite, with positive strikes and nonnegative marks.")
+    if any(left[0] >= right[0] for left, right in zip(marks, marks[1:])):
+        raise ValueError("Strike marks must be ordered with distinct strikes.")
+
+    discount = exp(-option.rate * option.maturity)
+    spot_pv, _ = _discounted_inputs(option)
+    lower_slope, upper_slope = (-discount, 0) if option.kind == "call" else (0, discount)
+    widths = [right[0] - left[0] for left, right in zip(marks, marks[1:])]
+    blocks = []
+    for width, (left, right) in zip(widths, zip(marks, marks[1:])):
+        blocks.append((width, right[1] - left[1], 1))
+        while len(blocks) > 1:
+            left_width, left_change, left_count = blocks[-2]
+            right_width, right_change, right_count = blocks[-1]
+            if left_change / left_width <= right_change / right_width:
+                break
+            blocks[-2:] = [(left_width + right_width, left_change + right_change,
+                            left_count + right_count)]
+
+    offsets = [0.0]
+    for width, change, count in blocks:
+        slope = min(upper_slope, max(lower_slope, change / width))
+        for dx in widths[len(offsets) - 1:len(offsets) - 1 + count]:
+            offsets.append(offsets[-1] + dx * slope)
+
+    lower_level, upper_level = float("-inf"), float("inf")
+    for (strike, _), offset in zip(marks, offsets):
+        strike_pv = strike * discount
+        intrinsic = max(0.0, option.sign * (spot_pv - strike_pv))
+        cap = spot_pv if option.kind == "call" else strike_pv
+        lower_level = max(lower_level, intrinsic - offset)
+        upper_level = min(upper_level, cap - offset)
+    tolerance = 1e-12 * max(1.0, spot_pv, marks[-1][0] * discount)
+    if lower_level > upper_level + tolerance:
+        raise ValueError("Projected slopes cannot satisfy the European premium bounds.")
+    level = min(upper_level, max(lower_level, marks[0][1]))
+    return tuple((strike, level + offset) for (strike, _), offset in zip(marks, offsets))
