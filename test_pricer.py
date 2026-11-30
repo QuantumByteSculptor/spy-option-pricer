@@ -1,5 +1,10 @@
 """Consistency checks for option prices, sensitivities, and calibration."""
 
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
 import unittest
 from dataclasses import replace
 from math import exp, pi, sqrt
@@ -7,6 +12,39 @@ from math import exp, pi, sqrt
 from pricer import (Option, VolatilitySmile, calibrate_smile, convex_strike_marks,
                     greeks, implied_volatility, interpolate_expiry_volatility, price,
                     price_smile_grid)
+
+
+class ValuationCommandTests(unittest.TestCase):
+    def run_valuation(self, strikes, quotes="strike,bid,ask\n95,6.25,6.35\n100,2.45,2.55\n105,0.65,0.75\n"):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "quotes.csv"
+            path.write_text(quotes)
+            script = Path(__file__).with_name("value_options.py")
+            return subprocess.run(
+                [sys.executable, str(script), str(path),
+                 "--as-of", "2025-01-02", "--expiry", "2025-02-01",
+                 "--kind", "call", "--spot", "100", "--rate", "0.04",
+                 "--dividend-yield", "0.02", *strikes],
+                capture_output=True, text=True,
+            )
+
+    def test_command_reports_supported_range_and_values(self):
+        result = self.run_valuation(["--strike", "97.5", "--strike", "102.5"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = json.loads(result.stdout)
+        self.assertEqual(output["supported_strike_range"], [95, 105])
+        self.assertEqual(output["quote_date"], "2025-01-02")
+        self.assertEqual([row["strike"] for row in output["calibration"]], [95, 100, 105])
+        self.assertAlmostEqual(output["valuation"][0]["mark_per_share"], 4.20819645)
+        self.assertAlmostEqual(output["valuation"][1]["mark_per_share"], 1.39888780)
+
+    def test_command_rejects_bad_quotes_and_extrapolation(self):
+        result = self.run_valuation(["--strike", "110"])
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("within [95, 105]", result.stderr)
+        result = self.run_valuation(["--strike", "100"], "strike,bid,ask\n100,3,2\n105,1,2\n")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("0 <= bid <= ask", result.stderr)
 
 
 class ErrorBandTests(unittest.TestCase):

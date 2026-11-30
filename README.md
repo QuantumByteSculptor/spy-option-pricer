@@ -20,6 +20,31 @@ its calibration strikes and supported range. The second uses a published
 historical SPY snapshot. The library uses the Python standard library;
 data preparation and charting dependencies are only needed for research.
 
+## Value a strike from your own quotes
+
+Use a CSV with `strike,bid,ask` columns for one underlying, quote date,
+expiry, and option type. The following quotes are illustrative.
+
+```sh
+cat > /tmp/option-quotes.csv <<'CSV'
+strike,bid,ask
+95,6.25,6.35
+100,2.45,2.55
+105,0.65,0.75
+CSV
+python3 value_options.py /tmp/option-quotes.csv \
+  --as-of 2025-01-02 --expiry 2025-02-01 --kind call \
+  --spot 100 --rate 0.04 --dividend-yield 0.02 \
+  --strike 97.5 --strike 102.5
+```
+
+The JSON output records the calibration quotes, fitted annualized
+volatilities, supported strike range, and estimated prices per share.
+Provide all requested strikes in one call so the convexity repair sees
+the complete grid. Each target must be within the range of calibration
+strikes. The command uses the European smile validated in the research
+benchmarks. Use the Python pricing API for American CRR exercise.
+
 ## Historical SPY example
 
 From this directory, run the example and tests with Python 3.10 or newer. The project uses the standard library.
