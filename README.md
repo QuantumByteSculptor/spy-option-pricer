@@ -29,9 +29,19 @@ The script uses ACT/365, a 400-step tree, and an assumed continuous dividend yie
 
 ## Research note and benchmarks
 
-The [two-page research note](research/spy-option-pricing.pdf) summarizes the
-[convergence and runtime benchmark](research/convergence-and-runtime.png) and
-[bid–ask sensitivity of implied volatility](research/quote-implied-volatility.png).
+The [two-page research note](research/spy-option-pricing.pdf) describes the pricing models, benchmark setup, and limitations of the historical SPY example.
+
+### CRR convergence and runtime
+
+![Two panels showing European CRR pricing error versus Black–Scholes and American CRR runtime as the number of tree steps increases](research/convergence-and-runtime.png)
+
+For the historical SPY put, increasing the tree from 25 to 800 steps reduced the absolute European pricing error against Black–Scholes from $0.0633 to $0.000041 per share. Median runtime for the American CRR price rose from 0.071 to 57.30 ms on the benchmark machine.
+
+### Implied volatility across the bid–ask spread
+
+![Bid, midpoint, and ask implied volatilities for the SPY call and put under European Black–Scholes and American CRR](research/quote-implied-volatility.png)
+
+For both contracts, the gap between the models’ midpoint implied volatilities was smaller than the implied-volatility range obtained from the quoted bid and ask.
 
 To regenerate the figures and PDF in a virtual environment, install
 `research/requirements.txt` with pip and run `python3 research/build.py`.
