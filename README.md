@@ -451,6 +451,52 @@ The aggregate coverage mixes tight and wide spreads. In the 2024 tightest
 bucket the median absolute error was $0.057 per share, even though dollar
 error was lower than in the other two buckets.
 
+### Matched nine-quote baselines
+
+All methods below use the same nine source quotes and the same
+held-out strikes. The mid-price baseline interpolates linearly in strike.
+The IV baseline interpolates linearly in log strike and converts the
+result to a Black–Scholes price. The cubic columns isolate the effect of
+the subsequent strike-grid repair.
+
+| Method | SPY 2024 inside bid–ask | SPY median error / spread | QQQ 2025 inside bid–ask | QQQ median error / spread |
+| --- | ---: | ---: | ---: | ---: |
+| Linear midpoint | 38.0% | 90.7% | 62.2% | 31.5% |
+| Linear IV | 85.0% | 12.4% | 96.8% | 4.5% |
+| Cubic IV | 95.7% | 5.3% | 97.5% | 3.3% |
+| Cubic IV with strike repair | 95.6% | 5.4% | 97.4% | 3.3% |
+
+Using 2,000 paired circular bootstrap draws in blocks of five consecutive
+sessions, the 95% intervals for the repaired cubic coverage advantage
+over linear IV are **+8.9 to +12.3 percentage points** for SPY (252
+sessions) and **+0.3 to +1.0** for QQQ (239 sessions). These intervals
+account for grouping within sessions and short-run serial dependence
+under the block-resampling assumption.
+
+For spreads up to five cents, the repaired cubic coverage is 92.0% versus
+68.9% for linear IV on SPY (78,966 quotes), and 96.6% versus 88.7% on QQQ
+(14,572 quotes). The repair imposes grid constraints, with a small decrease
+in aggregate coverage relative to the unrepaired cubic. On the evaluated nine-anchor grids, it reduces
+vertical-spread and butterfly violations from 3,739 and 2,726 to zero on
+SPY 2024, and from 264 and 5,107 to zero on QQQ 2025.
+
+| Quote flow | SPY 2024 | QQQ 2025 |
+| --- | ---: | ---: |
+| After initial quote filters | 311,850 | 247,981 |
+| Calibration quotes in scored groups | 35,703 | 33,183 |
+| Outside the anchor range in scored groups | 81,223 | 68,580 |
+| In groups without nine distinct anchors or with failed IV calibration | 4,683 | 4,200 |
+| Held out and scored | 190,241 | 142,018 |
+
+The estimates apply to the retained quotes. The evaluation does not
+measure accuracy on chains excluded because the required anchors were
+unavailable or could not be calibrated. The JSON report includes
+additional breakdowns by strike-to-spot ratio and spread width.
+
+```sh
+python3 research/quote_budget.py /path/to/options_sample_2022H2 /tmp/spy-2024.csv --qqq-2025 /tmp/qqq-2025.csv --baselines
+```
+
 ### Research roadmap
 
 1. **Keep the validated strike pricer as the baseline.** Keep calendar

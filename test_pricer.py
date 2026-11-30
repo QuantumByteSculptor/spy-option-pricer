@@ -264,19 +264,40 @@ class PricerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "outside"):
             prior.reanchor(150, 0.25)
 
-    def test_smile_grid_includes_anchors_and_repairs_prices(self):
-        option = Option(100, 100, 0.5, 0.02, 0, "call")
-        smile = VolatilitySmile(((90, 0.18), (100, 0.35), (110, 0.18)))
+    def test_smile_grid_repairs_vertical_spread_and_butterfly_violations(self):
+        smile = VolatilitySmile(((90, 0.18), (100, 0.65), (110, 0.18)))
         strikes = (108, 92, 100, 92)
-        marks = price_smile_grid(option, smile, strikes)
-        self.assertEqual(tuple(k for k, _ in marks), (90, 92, 100, 108, 110))
-        slopes = [(p1 - p0) / (k1 - k0)
-                  for (k0, p0), (k1, p1) in zip(marks, marks[1:])]
-        for left, right in zip(slopes, slopes[1:]):
-            self.assertLessEqual(left, right + 1e-12)
-        self.assertTrue(all(-exp(-0.02 * 0.5) <= slope <= 0 for slope in slopes))
-        with self.assertRaisesRegex(ValueError, "outside"):
-            price_smile_grid(option, smile, (111,))
+        expected = (90, 92, 100, 108, 110)
+        tolerance = 1e-12
+
+        def slopes(marks):
+            return [(p1 - p0) / (k1 - k0)
+                    for (k0, p0), (k1, p1) in zip(marks, marks[1:])]
+
+        for kind in ("call", "put"):
+            with self.subTest(kind=kind):
+                option = Option(100, 100, 0.5, 0.02, 0.01, kind)
+                discount = exp(-option.rate * option.maturity)
+                lower, upper = (-discount, 0) if kind == "call" else (0, discount)
+                raw = tuple((k, price(replace(option, strike=k),
+                                      smile.volatility(k, interpolation="cubic")))
+                            for k in expected)
+                raw_slopes = slopes(raw)
+                self.assertTrue(any(not lower <= slope <= upper for slope in raw_slopes))
+                self.assertTrue(any(left > right for left, right in zip(raw_slopes, raw_slopes[1:])))
+
+                marks = price_smile_grid(option, smile, strikes)
+                self.assertEqual(tuple(k for k, _ in marks), expected)
+                repaired_slopes = slopes(marks)
+                # Vertical spreads have bounded slopes. Non-decreasing slopes
+                # also enforce butterfly convexity on uneven strike grids.
+                for slope in repaired_slopes:
+                    self.assertGreaterEqual(slope, lower - tolerance)
+                    self.assertLessEqual(slope, upper + tolerance)
+                for left, right in zip(repaired_slopes, repaired_slopes[1:]):
+                    self.assertLessEqual(left, right + tolerance)
+                with self.assertRaisesRegex(ValueError, "outside"):
+                    price_smile_grid(option, smile, (111,))
 
     def test_expiry_interpolation_uses_total_variance(self):
         target = replace(self.call, maturity=0.5)
