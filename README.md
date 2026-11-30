@@ -2,6 +2,24 @@
 
 Price vanilla calls and puts with dividend-adjusted Black–Scholes for European exercise or a Cox–Ross–Rubinstein (CRR) tree for European and American exercise. Both models compute delta, gamma, vega, theta, rho, and implied volatility. The API takes market inputs directly and works with any ticker.
 
+**Research v1.** With nine same-session calibration quotes, 95.58% of
+eligible held-out SPY 2024 marks and 97.42% of eligible held-out QQQ 2025
+marks fall within the quoted bid–ask. The project also reports how
+accuracy changes when an entire expiry is missing.
+
+## Quick start
+
+```sh
+python3 example_smile.py
+python3 example_spy.py
+python3 -m unittest -v
+```
+
+The first example prices a strike grid from illustrative quotes and prints
+its calibration strikes and supported range. The second uses a published
+historical SPY snapshot. The library uses the Python standard library;
+data preparation and charting dependencies are only needed for research.
+
 ## Historical SPY example
 
 From this directory, run the example and tests with Python 3.10 or newer. The project uses the standard library.
@@ -294,4 +312,174 @@ quotes and assumes the current spot and the fresh quote are observable.
 ```sh
 python3 research/refresh_smile.py /path/to/options_sample_2022H2 --figure research/spy-smile-refresh-2022.png
 python3 research/refresh_smile.py /tmp/spy-2024.csv --external-csv --figure research/independent-2024/spy-smile-refresh.png
+```
+
+## How many fresh quotes does the smile need?
+
+`price_smile_grid(option, smile, strikes)` prices a grid of European strikes
+with the cubic smile and applies the convexity repair. The output includes
+the smile's calibration strikes. Linear interpolation between the returned
+price knots preserves the fitted grid's strike constraints.
+
+The quote-budget experiment selects nine strikes near evenly spaced
+strike/spot ratios from 94% to 106%. Three and five quotes are nested
+subsets of the nine. Every variant uses cubic interpolation and the same
+repair. All nine potential calibration quotes are excluded from evaluation
+for every variant. The run uses groups where all nine implied volatilities
+are identifiable and at least one held-out strike lies between the outer
+anchors. A prior-session chain is unnecessary for this same-session test.
+
+| Fresh quotes per expiry and option type | SPY 2022 inside bid–ask | Median error / share | SPY 2024 inside bid–ask | Median error / share | QQQ 2025 inside bid–ask | Median error / share |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 3 | 55.51% | $0.0302 | 28.36% | $0.1367 | 58.26% | $0.1114 |
+| 5 | 92.22% | $0.0062 | 73.26% | $0.0158 | 91.57% | $0.0187 |
+| 9 | 98.88% | $0.0030 | 95.58% | $0.0044 | 97.42% | $0.0071 |
+
+![Bid–ask coverage and median and 90th-percentile pricing errors for three, five, and nine fresh quotes](research/spy-quote-budget.png)
+
+The evaluation covers 93,710 held-out quotes across 127 sessions in 2022
+and 190,241 across 252 sessions in 2024. The independent QQQ check covers
+142,018 held-out quotes across 239 sessions from January 2 through
+December 15, 2025. The nine-quote variant reduced the
+daily median error versus five quotes on every scored session in both
+periods. On 2024, it also reduced the 90th-percentile absolute error
+from $0.137 to $0.042 per share. All repaired grids passed the reported
+vertical-spread and butterfly checks. These figures apply to eligible
+expiry groups with enough contemporaneous quotes and to strikes within
+their calibration range. The experiment conditions the comparison on being
+able to calibrate nine anchors.
+
+```sh
+python3 research/quote_budget.py /path/to/options_sample_2022H2 /tmp/spy-2024.csv --figure research/spy-quote-budget.png
+```
+
+## Pricing an entirely held-out expiry
+
+`interpolate_expiry_volatility(target, earlier, later)` evaluates the two
+neighboring smiles at the target's log-forward moneyness, interpolates
+total variance linearly in time, and converts it back to volatility.
+It requires a bracketed maturity and strikes within both smiles. It
+does not impose a calendar-arbitrage constraint on the source smiles.
+
+For each session and option type, reserve alternating expiries before
+calibrating any smiles. Fit nine strikes from each neighboring expiry.
+Use no premiums from the reserved expiry when pricing it. Compare
+total-variance interpolation with reusing the nearest expiry's volatility
+at the same log-forward moneyness. Both methods use Black–Scholes and
+receive the same strike convexity repair. The target strike grid is known
+to both methods, and target bid and ask enter only the scoring.
+
+| Period | Held-out quotes | Inside bid–ask, nearest → interpolated | Median absolute error / share | 90th-percentile absolute error / share |
+| --- | ---: | ---: | ---: | ---: |
+| 2022 | 48,673 | 20.67% → 24.36% | $0.137 → $0.143 | $0.448 → $0.318 |
+| 2024 | 88,338 | 27.38% → 37.44% | $0.151 → $0.081 | $0.470 → $0.287 |
+
+![Bid–ask coverage and pricing errors for the nearest expiry and total-variance interpolation](research/spy-expiry-holdout.png)
+
+Coverage improved and the 90th-percentile error fell in both periods.
+The 2022 median error increased slightly, while the 2024 median fell
+and interpolation won on 245 of 252 sessions by daily median error.
+The methods passed the vertical-spread and butterfly checks on the
+target strike grids. These results concern same-session interpolation
+from neighboring expiries. Most reconstructed prices still fall
+outside the quoted spread.
+
+```sh
+python3 research/expiry_holdout.py /path/to/options_sample_2022H2 /tmp/spy-2024.csv --figure research/spy-expiry-holdout.png
+```
+
+### Calendar consistency and spread sensitivity
+
+The endpoint audit compares the neighboring smiles' total variances at
+the same log-forward moneyness, before strike repair. There were no
+decreasing endpoint pairs for the 48,673 scored quotes in 2022 and 124
+among 88,338 in 2024. The optional `pool_decreasing_variance=True`
+replaces an inverted pair by its mean before interpolation. It is a
+local adjustment and does not produce a jointly arbitrage-free surface.
+
+Pooling left aggregate bid–ask coverage unchanged to two decimals. In
+2024, on the 124 affected quotes, median absolute error moved from
+$0.079 to $0.082 per share. The default therefore stays unchanged.
+
+| Target bid–ask width | 2022 coverage | 2024 coverage |
+| --- | ---: | ---: |
+| Up to $0.05 | 8.18% | 12.86% |
+| $0.06–$0.15 | 14.32% | 22.84% |
+| Over $0.15 | 56.77% | 81.94% |
+
+![Bid–ask coverage by quoted spread width for the held-out expiry experiment](research/spy-expiry-spread-coverage.png)
+
+The aggregate coverage mixes tight and wide spreads. In the 2024 tightest
+bucket the median absolute error was $0.057 per share, even though dollar
+error was lower than in the other two buckets.
+
+### Research roadmap
+
+1. **Keep the validated strike pricer as the baseline.** Keep calendar
+   pooling experimental until it shows a measurable benefit.
+2. **Measure uncertainty when quotes are sparse.** Fit a pricing-error
+   band on earlier sessions, freeze its parameters, and check its actual
+   coverage and width on later sessions, broken down by strike, tenor gap,
+   and quote quality. Compare against a simple global error band.
+3. **Test portability before broadening the claims.** Carry the frozen
+   protocol to another underlying and a fresh period. Report the selection
+   rate and show strike and expiry holdouts separately.
+4. **Package the research release.** Provide a single reproducible entry
+   point for the public figures and a pricing example carrying the
+   calibration source and supported range alongside the output.
+
+
+### Frozen uncertainty bands for missing expiries
+
+An uncertainty band answers whether a plausible range around the mark
+contains the held-out quote midpoint. It measures a different outcome
+from whether the model mark lands inside the market bid–ask spread.
+
+The experiment estimates a 90th-percentile absolute-error radius in
+units of spot using 48,673 SPY quotes from 2022 and freezes the fit.
+The segmented variant conditions on the source expiry gap, target
+strike relative to spot, and spreads at the two neighboring expiries'
+calibration anchors. The quote on the missing expiry is used only
+to evaluate the band.
+
+| Frozen 2022 band | SPY 2024 midpoint coverage | Median full width per share | QQQ 2025 midpoint coverage | Median full width per share |
+| --- | ---: | ---: | ---: | ---: |
+| Global | 96.20% | $0.892 | 93.33% | $0.914 |
+| Segmented | 97.37% | $0.948 | 94.31% | $0.932 |
+
+The evaluation comprises 88,338 SPY quotes in 2024 and 65,400 QQQ
+quotes in 2025. The global band is narrower and exceeds the nominal
+target in both samples. With the entire expiry hidden, the QQQ point
+estimate lands inside the market bid–ask on 49.54% of quotes, with a
+median absolute error of $0.127 per share.
+The segmented band is narrower away from the spot ($0.84 vs $0.89)
+and wider for longer gaps ($1.03 vs $0.89). These are empirical bands,
+with no guarantee of future coverage. `ExpiryErrorBands.interval`
+defaults to the global band. Pass `segmented=True` to use the segment
+radii. The reproduction report records the fitted radii.
+
+![Midpoint coverage and width of frozen SPY expiry error bands](research/spy-expiry-uncertainty.png)
+
+### Reproduce the release figures
+
+Prepare the 2024 CSV as described above, then run one command for the
+quote-budget, expiry holdout, error-band, and one-quote refresh figures.
+The output directory receives the PNGs and aggregate JSON used to
+compare methods. Add `--full` for the older smile stress tests and CRR
+benchmarks.
+
+```sh
+python3 research/reproduce.py /path/to/options_sample_2022H2 /tmp/spy-2024.csv --output /tmp/spy-pricer-results
+```
+
+
+To include QQQ 2025, download the QQQ Parquets from the
+[historical archive](https://github.com/anahatsingh-ui/options-dataset-hist/tree/main/qqq)
+and a [DGS3MO CSV](https://fred.stlouisfed.org/series/DGS3MO) covering the
+sample dates. The QQQ run uses a constant 0.60% dividend-yield assumption.
+The point-estimation protocol and the SPY 2022 error-band fit are unchanged.
+
+```sh
+python3 research/prepare_dubach.py options_2025.parquet underlying_prices.parquet DGS3MO_2025.csv /tmp/qqq-2025.csv
+python3 research/reproduce.py /path/to/options_sample_2022H2 /tmp/spy-2024.csv --qqq-2025 /tmp/qqq-2025.csv --output /tmp/spy-pricer-results
 ```

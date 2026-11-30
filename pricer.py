@@ -384,3 +384,67 @@ def convex_strike_marks(option: Option, marks: tuple[tuple[float, float], ...]
         raise ValueError("Projected slopes cannot satisfy the European premium bounds.")
     level = min(upper_level, max(lower_level, marks[0][1]))
     return tuple((strike, level + offset) for (strike, _), offset in zip(marks, offsets))
+
+
+def price_smile_grid(option: Option, smile: VolatilitySmile, strikes: tuple[float, ...], *,
+                     interpolation: Literal["linear", "cubic"] = "cubic"
+                     ) -> tuple[tuple[float, float], ...]:
+    """Price a European strike grid and enforce the strike arbitrage bounds.
+
+    The output includes all smile anchors. Prices between output knots can
+    be interpolated linearly to preserve convexity.
+    """
+    if option.exercise != "european":
+        raise ValueError("Smile grid repair supports European exercise.")
+    grid = sorted(set(strikes).union(strike for strike, _ in smile.points))
+    raw = tuple((strike, price(replace(option, strike=strike),
+                               smile.volatility(strike, interpolation=interpolation)))
+                for strike in grid)
+    return convex_strike_marks(option, raw)
+
+
+def _expiry_variances(option, earlier, later):
+    short, _ = earlier
+    long, _ = later
+    if not 0 < short.maturity < option.maturity < long.maturity:
+        raise ValueError("Target expiry must be strictly bracketed by positive maturities.")
+    if any((o.spot, o.kind, o.exercise) != (option.spot, option.kind, option.exercise)
+           for o in (short, long)):
+        raise ValueError("Expiry smiles must share the same spot, option type, and exercise.")
+
+    target_carry = (option.rate - option.dividend_yield) * option.maturity
+    variances = []
+    for expiry, smile in (earlier, later):
+        carry = (expiry.rate - expiry.dividend_yield) * expiry.maturity
+        strike = option.strike * exp(carry - target_carry)
+        vol = smile.volatility(strike, interpolation="cubic")
+        variances.append(expiry.maturity * vol * vol)
+    return variances[0], variances[1]
+
+
+def _interpolate_total_variance(left, right, weight, *, pool_decreasing_variance):
+    if pool_decreasing_variance and right < left:
+        return (left + right) / 2
+    return left + weight * (right - left)
+
+
+def interpolate_expiry_volatility(
+    option: Option,
+    earlier: tuple[Option, VolatilitySmile],
+    later: tuple[Option, VolatilitySmile],
+    *,
+    pool_decreasing_variance: bool = False,
+) -> float:
+    """Interpolate total variance at the target's log-forward moneyness.
+
+    With pooling enabled, replace decreasing endpoint variances by their
+    equal-weight mean at that moneyness before interpolating. This is a
+    local adjustment to the two endpoints, not a joint surface fit.
+    """
+    left, right = _expiry_variances(option, earlier, later)
+    short, long = earlier[0].maturity, later[0].maturity
+    weight = (option.maturity - short) / (long - short)
+    variance = _interpolate_total_variance(
+        left, right, weight, pool_decreasing_variance=pool_decreasing_variance
+    )
+    return sqrt(variance / option.maturity)

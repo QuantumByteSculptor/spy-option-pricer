@@ -5,7 +5,23 @@ from dataclasses import replace
 from math import exp
 
 from pricer import (Option, VolatilitySmile, calibrate_smile, convex_strike_marks,
-                    greeks, implied_volatility, price)
+                    greeks, implied_volatility, interpolate_expiry_volatility, price,
+                    price_smile_grid)
+
+
+class ErrorBandTests(unittest.TestCase):
+    def test_error_bands_scale_with_spot_and_fall_back_on_sparse_segments(self):
+        from uncertainty import ExpiryErrorBands, ExpiryPricingContext
+
+        near = ExpiryPricingContext(100, 100, 7, 0.01)
+        far = ExpiryPricingContext(100, 105, 30, 0.10)
+        bands = ExpiryErrorBands.fit([(near, 1), (near, 2), (far, 5)],
+                                     coverage=0.75, min_segment=2)
+        scaled = ExpiryPricingContext(200, 200, 7, 0.02)
+        self.assertEqual(bands.interval(10, scaled, segmented=True), (6, 14))
+        self.assertEqual(bands.interval(10, scaled), (0, 20))
+        self.assertEqual(bands.interval(10, far), (5, 15))
+        self.assertEqual(bands.interval(1, far), (0, 6))
 
 
 class PricerTests(unittest.TestCase):
@@ -182,6 +198,49 @@ class PricerTests(unittest.TestCase):
         self.assertAlmostEqual(moved_strikes.volatility(105), 0.25)
         with self.assertRaisesRegex(ValueError, "outside"):
             prior.reanchor(150, 0.25)
+
+    def test_smile_grid_includes_anchors_and_repairs_prices(self):
+        option = Option(100, 100, 0.5, 0.02, 0, "call")
+        smile = VolatilitySmile(((90, 0.18), (100, 0.35), (110, 0.18)))
+        strikes = (108, 92, 100, 92)
+        marks = price_smile_grid(option, smile, strikes)
+        self.assertEqual(tuple(k for k, _ in marks), (90, 92, 100, 108, 110))
+        slopes = [(p1 - p0) / (k1 - k0)
+                  for (k0, p0), (k1, p1) in zip(marks, marks[1:])]
+        for left, right in zip(slopes, slopes[1:]):
+            self.assertLessEqual(left, right + 1e-12)
+        self.assertTrue(all(-exp(-0.02 * 0.5) <= slope <= 0 for slope in slopes))
+        with self.assertRaisesRegex(ValueError, "outside"):
+            price_smile_grid(option, smile, (111,))
+
+    def test_expiry_interpolation_uses_total_variance(self):
+        target = replace(self.call, maturity=0.5)
+        short = replace(target, maturity=0.25)
+        long = replace(target, maturity=0.75)
+        left = VolatilitySmile(((90, 0.2), (110, 0.2)))
+        right = VolatilitySmile(((90, 0.3), (110, 0.3)))
+        fitted = interpolate_expiry_volatility(target, (short, left), (long, right))
+        self.assertAlmostEqual(fitted ** 2, 0.0775)
+        with self.assertRaisesRegex(ValueError, "bracketed"):
+            interpolate_expiry_volatility(long, (short, left), (long, right))
+        with self.assertRaisesRegex(ValueError, "same spot"):
+            interpolate_expiry_volatility(target, (replace(short, spot=99), left), (long, right))
+
+    def test_expiry_interpolation_can_pool_decreasing_endpoint_variance(self):
+        target = replace(self.call, maturity=0.30)
+        short = replace(target, maturity=0.25)
+        long = replace(target, maturity=0.75)
+        high = VolatilitySmile(((90, 0.4), (110, 0.4)))
+        low = VolatilitySmile(((90, 0.1), (110, 0.1)))
+        pooled = interpolate_expiry_volatility(
+            target, (short, high), (long, low), pool_decreasing_variance=True
+        )
+        self.assertAlmostEqual(pooled ** 2 * target.maturity, (0.25 * 0.4 ** 2 + 0.75 * 0.1 ** 2) / 2)
+        consistent = ((short, low), (long, high))
+        self.assertEqual(interpolate_expiry_volatility(target, *consistent),
+                         interpolate_expiry_volatility(
+                             target, *consistent, pool_decreasing_variance=True
+                         ))
 
     def test_boundary_inputs(self):
         put = replace(self.call, kind="put", spot=80)
