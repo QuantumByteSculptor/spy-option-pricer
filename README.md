@@ -252,3 +252,46 @@ the figures.
 python3 research/prepare_dubach.py options_2024.parquet underlying_prices.parquet DGS3MO.csv /tmp/spy-2024.csv
 python3 research/stress_smile.py /tmp/spy-2024.csv --external-csv --ticker SPY --figures research/independent-2024
 ```
+
+## Refresh yesterday's smile with one market quote
+
+`VolatilitySmile.reanchor(strike, volatility)` rescales the prior smile so
+its linear interpolant matches a fresh implied volatility. It preserves
+the ratios between the prior anchor volatilities. To keep strike/spot
+ratios fixed as spot moves, pass `strike_scale=today_spot / prior_spot`.
+The refreshed curve still requires a strike within its calibrated range.
+
+```python
+refreshed = yesterday_smile.reanchor(atm_strike, fresh_atm_iv)
+mark = price(target, refreshed.volatility(target.strike))
+```
+
+The Black–Scholes comparison uses the same held-out strikes for all five
+methods within each period. It matches the prior session's expiry and
+option type, excludes calibration strikes from both sessions, and scores
+only within the range common to all methods. It compares yesterday's
+five quotes with either zero, one, or five current calibration quotes.
+Every method uses the current spot and rate, and the same convex repair
+is applied to each set of marks.
+
+| Volatility input | 2022 inside bid–ask | 2022 median error / share | 2024 inside bid–ask | 2024 median error / share |
+| --- | ---: | ---: | ---: | ---: |
+| Prior-session smile | 11.95% | $0.276 | 19.05% | $0.225 |
+| One fresh quote, flat volatility | 2.95% | $0.560 | 6.83% | $0.780 |
+| Prior smile + one fresh quote, fixed strikes | **45.07%** | **$0.048** | 35.79% | $0.092 |
+| Prior smile + one fresh quote, fixed strike/spot ratios | 43.56% | $0.050 | **36.70%** | **$0.087** |
+| Five fresh quotes, cubic smile | 91.90% | $0.006 | 72.26% | $0.017 |
+
+The comparison covers 84,242 quotes across 126 sessions in 2022 and
+182,138 quotes across 251 sessions in 2024. Refreshing the prior smile
+improved coverage on both samples. The better choice of strike coordinates
+varied by period. This measures same-session marking with fewer fresh
+quotes and assumes the current spot and the fresh quote are observable.
+
+[2022 comparison](research/spy-smile-refresh-2022.png) ·
+[Independent 2024 comparison](research/independent-2024/spy-smile-refresh.png)
+
+```sh
+python3 research/refresh_smile.py /path/to/options_sample_2022H2 --figure research/spy-smile-refresh-2022.png
+python3 research/refresh_smile.py /tmp/spy-2024.csv --external-csv --figure research/independent-2024/spy-smile-refresh.png
+```

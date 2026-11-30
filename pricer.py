@@ -300,6 +300,18 @@ class VolatilitySmile:
                         ))
         return self.points[-1][1]
 
+    def reanchor(self, strike: float, volatility: float, *,
+                 strike_scale: float = 1.0) -> "VolatilitySmile":
+        """Scale the curve to one fresh IV, optionally shifting strikes with spot."""
+        if not isfinite(strike_scale) or strike_scale <= 0:
+            raise ValueError("Strike scale must be positive and finite.")
+        if not isfinite(volatility) or volatility <= 0:
+            raise ValueError("Anchor volatility must be positive and finite.")
+        reference = self.volatility(strike / strike_scale)
+        return VolatilitySmile(tuple(
+            (k * strike_scale, vol / reference * volatility) for k, vol in self.points
+        ))
+
     def _slope(self, index: int, endpoint: float) -> float:
         # A weighted harmonic mean preserves monotonicity on each interval.
         if index in (0, len(self.points) - 1):

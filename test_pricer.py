@@ -172,6 +172,17 @@ class PricerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "distinct"):
             convex_strike_marks(put, ((90, 1), (90, 2)))
 
+    def test_prior_smile_refresh_preserves_relative_shape_and_hits_anchor(self):
+        prior = VolatilitySmile(((90, 0.30), (100, 0.20), (110, 0.22)))
+        fixed_strikes = prior.reanchor(100, 0.25)
+        moved_strikes = prior.reanchor(105, 0.25, strike_scale=1.05)
+        for old_strike, _ in prior.points:
+            self.assertAlmostEqual(fixed_strikes.volatility(old_strike),
+                                   moved_strikes.volatility(old_strike * 1.05))
+        self.assertAlmostEqual(moved_strikes.volatility(105), 0.25)
+        with self.assertRaisesRegex(ValueError, "outside"):
+            prior.reanchor(150, 0.25)
+
     def test_boundary_inputs(self):
         put = replace(self.call, kind="put", spot=80)
         self.assertEqual(price(replace(put, maturity=0), self.volatility), 20)
