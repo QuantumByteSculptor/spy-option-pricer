@@ -4,7 +4,7 @@ import unittest
 from dataclasses import replace
 from math import exp
 
-from pricer import Option, greeks, implied_volatility, price
+from pricer import Option, VolatilitySmile, calibrate_smile, greeks, implied_volatility, price
 
 
 class PricerTests(unittest.TestCase):
@@ -96,6 +96,25 @@ class PricerTests(unittest.TestCase):
                     fitted = implied_volatility(option, premium, model=model, steps=80)
                     self.assertAlmostEqual(fitted, self.volatility, places=9)
 
+    def test_implied_volatility_for_tiny_premium(self):
+        call = Option(100, 200, 1, 0.02, 0.02, "call")
+        for model in ("black_scholes", "binomial"):
+            with self.subTest(model=model):
+                premium = price(call, 0.10, model=model)
+                self.assertTrue(0 < premium < 1e-10)
+                self.assertAlmostEqual(implied_volatility(call, premium, model=model),
+                                       0.10, places=10)
+
+    def test_crr_prices_when_terminal_spots_overflow(self):
+        call = Option(100, 100, 30, 0.02, 0.02, "call")
+        european = price(call, 5, model="binomial", steps=1000)
+        self.assertAlmostEqual(european, price(call, 5), places=8)
+        for kind in ("call", "put"):
+            option = replace(call, kind=kind, exercise="american")
+            premium = price(option, 5, model="binomial", steps=1000)
+            self.assertGreaterEqual(premium, european)
+            self.assertLessEqual(premium, 100)
+
     def test_historical_spy_quotes_reprice(self):
         for kind, midpoint in (("call", 8.01), ("put", 10.47)):
             for model, exercise in (("black_scholes", "european"), ("binomial", "american")):
@@ -105,6 +124,32 @@ class PricerTests(unittest.TestCase):
                     self.assertTrue(0.10 < fitted < 0.20)
                     self.assertAlmostEqual(price(option, fitted, model=model, steps=100),
                                            midpoint, places=8)
+
+    def test_calibrated_smile_interpolates_held_out_strikes(self):
+        for model, exercise in (("black_scholes", "european"), ("binomial", "american")):
+            with self.subTest(model=model):
+                option = replace(self.call, exercise=exercise)
+                premiums = tuple(
+                    (strike, price(replace(option, strike=strike), vol, model=model, steps=80))
+                    for strike, vol in ((80, 0.30), (125, 0.20))
+                )
+                smile = calibrate_smile(option, premiums, model=model, steps=80)
+                self.assertAlmostEqual(smile.volatility(80), 0.30)
+                self.assertAlmostEqual(smile.volatility(125), 0.20)
+                self.assertAlmostEqual(smile.volatility(100), 0.25)
+                with self.assertRaisesRegex(ValueError, "outside"):
+                    smile.volatility(130)
+
+    def test_cubic_smile_preserves_local_volatility_bounds(self):
+        smile = VolatilitySmile(((90, 0.30), (100, 0.19), (110, 0.21), (120, 0.21)))
+        for (left, lo), (right, hi) in zip(smile.points, smile.points[1:]):
+            self.assertEqual(smile.volatility(left, interpolation="cubic"), lo)
+            values = [smile.volatility(k, interpolation="cubic")
+                      for k in range(left, right + 1)]
+            self.assertTrue(all(min(lo, hi) <= vol <= max(lo, hi) for vol in values))
+            self.assertEqual(values, sorted(values, reverse=lo > hi))
+        with self.assertRaisesRegex(ValueError, "outside"):
+            smile.volatility(121, interpolation="cubic")
 
     def test_boundary_inputs(self):
         put = replace(self.call, kind="put", spot=80)

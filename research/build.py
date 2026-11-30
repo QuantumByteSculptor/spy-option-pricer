@@ -82,6 +82,75 @@ def quote_sensitivity(option):
     save(fig, "quote-implied-volatility.png")
 
 
+def pnl_scenarios(put):
+    bid, ask = QUOTES[1][1:]
+    midpoint = (bid + ask) / 2
+    fitted = implied_volatility(put, midpoint, model="binomial", steps=400)
+    spots = [put.spot * (0.85 + 0.30 * i / 30) for i in range(31)]
+    vols = [fitted + (i - 9) * 0.01 for i in range(19)]
+    pnl = [[price(replace(put, spot=spot), vol, model="binomial", steps=400)
+            - midpoint for spot in spots] for vol in vols]
+    vol_pct = [100 * vol for vol in vols]
+    limit = max(abs(value) for row in pnl for value in row)
+    fig, axis = plt.subplots(figsize=(7, 4), layout="constrained")
+    colors = axis.pcolormesh(spots, vol_pct, pnl, cmap="RdBu", vmin=-limit, vmax=limit)
+    axis.contour(spots, vol_pct, pnl, levels=[0], colors=INK, linewidths=1)
+    axis.scatter(put.spot, 100 * fitted, color=INK, edgecolor="white", label="Quote midpoint")
+    axis.set(xlabel="SPY spot ($)", ylabel="Annualized volatility (%)",
+             title="Long SPY put: instantaneous P&L")
+    axis.legend(loc="upper right")
+    fig.colorbar(colors, ax=axis, label="P&L ($/share)")
+    save(fig, "pnl-spot-volatility.png")
+
+
+def early_exercise_profile(option):
+    strikes = list(range(240, 361, 5))
+    fig, axes = plt.subplots(1, 2, figsize=(9, 3.2), sharey=True, layout="constrained")
+    for axis, kind in zip(axes, ("call", "put")):
+        for days, color in ((30, BLUE), (101, ORANGE), (365, INK)):
+            premiums = []
+            for strike in strikes:
+                american = replace(option, kind=kind, strike=strike, maturity=days / 365)
+                european = replace(american, exercise="european")
+                premiums.append(price(american, VOLATILITY, model="binomial", steps=400)
+                                - price(european, VOLATILITY, model="binomial", steps=400))
+            axis.plot(strikes, premiums, color=color, label=f"{days} days")
+        axis.axvline(option.spot, color="gray", linestyle=":", linewidth=1)
+        axis.set(title=kind.title(), xlabel="Strike ($)")
+        axis.grid(alpha=0.18)
+    axes[0].set_ylabel("Early-exercise premium ($/share)")
+    axes[1].legend(frameon=False)
+    save(fig, "early-exercise-premium.png")
+
+
+def held_out_quote_errors(option):
+    fig, axis = plt.subplots(figsize=(8, 3.1), layout="constrained")
+    axis.axvspan(-0.5, 0.5, color=BLUE, alpha=0.14, label="Held-out bid–ask")
+    axis.axvline(0, color=INK, linewidth=0.8)
+    for index, target in enumerate(QUOTES):
+        calibration = QUOTES[1 - index]
+        target_kind, bid, ask = target
+        calibration_kind, calibration_bid, calibration_ask = calibration
+        midpoint = (bid + ask) / 2
+        for offset, model, style, color, label in (
+            (0.13, "black_scholes", "european", BLUE, "European Black–Scholes"),
+            (-0.13, "binomial", "american", ORANGE, "American CRR"),
+        ):
+            training = replace(option, kind=calibration_kind.lower(), exercise=style)
+            held_out = replace(option, kind=target_kind.lower(), exercise=style)
+            vol = implied_volatility(training, (calibration_bid + calibration_ask) / 2,
+                                     model=model, steps=400)
+            prediction = price(held_out, vol, model=model, steps=400)
+            error = (prediction - midpoint) / (ask - bid)
+            axis.scatter(error, index + offset, color=color, label=label if index == 0 else None)
+    axis.set_yticks([0, 1], ["Call held out", "Put held out"])
+    axis.set_ylim(-0.45, 1.45)
+    axis.set_xlabel("Signed error (multiples of held-out bid–ask width)")
+    axis.grid(axis="x", alpha=0.18)
+    axis.legend(loc="upper center", bbox_to_anchor=(0.5, 1.22), ncol=3, frameon=False)
+    save(fig, "held-out-quote-errors.png")
+
+
 def report(errors, elapsed_ms):
     pdf = FPDF()
     pdf.set_title("Pricing SPY Options")
@@ -155,7 +224,7 @@ def report(errors, elapsed_ms):
               "For each contract, the shift between fitted midpoints is smaller than "
               "the implied-volatility range obtained from the bid and ask.")
     heading("Verification and limitations")
-    paragraph("Nine unit tests cover parity, bounds, convergence, early exercise, Greek checks, "
+    paragraph("Unit tests cover parity, bounds, convergence, early exercise, Greek checks, "
               "and implied-volatility calibration. Midpoint repricing checks the inversion. "
               "The two-contract snapshot limits conclusions about market accuracy. The dividend "
               "yield smooths actual SPY distributions, which can affect early exercise timing. "
@@ -183,6 +252,9 @@ def main():
     errors, elapsed_ms = pricing_benchmark(put)
     quote_sensitivity(put)
     report(errors, elapsed_ms)
+    pnl_scenarios(put)
+    early_exercise_profile(put)
+    held_out_quote_errors(put)
     print("Generated benchmark figures and the SPY research note.")
 
 

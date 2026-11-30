@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, replace
 from math import erfc, exp, expm1, isfinite, log, pi, sqrt
+from sys import float_info
 from typing import Literal
 
 Model = Literal["black_scholes", "binomial"]
@@ -94,25 +95,54 @@ def _tree(option, volatility, steps):
     dt = option.maturity / steps
     width = volatility * sqrt(dt)
     carry = (option.rate - option.dividend_yield) * dt
+    spot = option.spot
+    log_spot = log(spot)
+    log_limit = log(float_info.max)
+    if max(2 * width, -option.rate * dt, -option.dividend_yield * dt) >= log_limit:
+        raise ValueError("CRR step parameters exceed the floating-point range.")
     probability = expm1(carry + width) / expm1(2 * width)
     probability = min(1.0, max(0.0, probability))
     discount = exp(-option.rate * dt)
-    spot = option.spot
-    values = [option.payoff(spot * exp((2 * index - steps) * width))
-              for index in range(steps + 1)]
+    scaled_nodes = steps * width >= min(log_limit, log_limit - log_spot)
+    scaled_call = scaled_nodes and option.kind == "call"
+    log_moneyness = log_spot - log(option.strike)
+    up_weight = discount * probability
+    down_weight = discount * (1 - probability)
+
+    if scaled_call:
+        # Work in units of node spot. The rollback weights include each
+        # child's spot relative to its parent's spot.
+        up_weight = exp(-option.dividend_yield * dt) * (
+            -expm1(-max(0.0, carry + width)) / -expm1(-2 * width)
+        )
+        down_weight *= exp(-width)
+
+        def payoff(exponent):
+            return -expm1(-max(0.0, log_moneyness + exponent))
+    elif scaled_nodes:
+        def payoff(exponent):
+            return -option.strike * expm1(min(0.0, log_moneyness + exponent))
+    else:
+        def payoff(exponent):
+            return option.payoff(spot * exp(exponent))
+
+    values = [payoff((2 * index - steps) * width) for index in range(steps + 1)]
     american = option.exercise == "american"
     layers = {2: tuple(values)} if steps == 2 else {}
     for level in range(steps - 1, -1, -1):
         for index in range(level + 1):
-            continuation = discount * (
-                (1 - probability) * values[index] + probability * values[index + 1]
-            )
+            continuation = down_weight * values[index] + up_weight * values[index + 1]
             if american:
-                intrinsic = option.payoff(spot * exp((2 * index - level) * width))
+                intrinsic = payoff((2 * index - level) * width)
                 continuation = max(intrinsic, continuation)
             values[index] = continuation
         if level in (1, 2):
             layers[level] = tuple(values[:level + 1])
+    if scaled_call:
+        for level, layer in layers.items():
+            layers[level] = tuple(value * spot * exp((2 * index - level) * width)
+                                  for index, value in enumerate(layer))
+        return values[0] * spot, layers[1], layers[2]
     return values[0], layers[1], layers[2]
 
 
@@ -208,14 +238,86 @@ def implied_volatility(option: Option, market_price: float, *,
         upper_price = price(option, high, model=model, steps=steps)
     if market_price > upper_price:
         raise ValueError("Price exceeds the model premium at maximum volatility.")
+    if market_price == upper_price:
+        return high
 
     for _ in range(60):
-        midpoint = (low + high) / 2
+        midpoint = low + (high - low) / 2
+        if high - low <= 1e-12 * high or midpoint in (low, high):
+            return midpoint
         value = price(option, midpoint, model=model, steps=steps)
-        if abs(value - market_price) <= 1e-10:
+        if value == market_price:
             return midpoint
         if value < market_price:
             low = midpoint
         else:
             high = midpoint
-    return (low + high) / 2
+    return low + (high - low) / 2
+
+
+@dataclass(frozen=True)
+class VolatilitySmile:
+    """Piecewise linear implied volatility in log strike for one option chain."""
+
+    points: tuple[tuple[float, float], ...]
+
+    def __post_init__(self):
+        points = tuple(self.points)
+        if len(points) < 2 or any(
+            not isfinite(k) or not isfinite(vol) or k <= 0 or vol <= 0
+            for k, vol in points
+        ):
+            raise ValueError("A smile needs at least two positive finite strikes and volatilities.")
+        points = tuple(sorted((k, vol) for k, vol in points))
+        if any(left[0] == right[0] for left, right in zip(points, points[1:])):
+            raise ValueError("Smile strikes must be distinct.")
+        object.__setattr__(self, "points", points)
+
+    def volatility(self, strike: float, *,
+                   interpolation: Literal["linear", "cubic"] = "linear") -> float:
+        """Interpolate within the calibrated strikes, optionally with a smooth curve."""
+        if interpolation not in ("linear", "cubic"):
+            raise ValueError("Unknown smile interpolation method.")
+        if not isfinite(strike) or not self.points[0][0] <= strike <= self.points[-1][0]:
+            raise ValueError("Strike is outside the calibrated volatility smile.")
+        for index, ((left, low), (right, high)) in enumerate(zip(self.points, self.points[1:])):
+            if strike == left:
+                return low
+            if strike == right:
+                return high
+            if strike < right:
+                width = log(right / left)
+                weight = log(strike / left) / width
+                if interpolation == "linear" or len(self.points) == 2:
+                    return low + weight * (high - low)
+                slope = (high - low) / width
+                left_slope = self._slope(index, slope)
+                right_slope = self._slope(index + 1, slope)
+                return (low + weight * (high - low)
+                        + weight * (1 - weight) * (
+                            (1 - weight) * (width * left_slope - (high - low))
+                            + weight * ((high - low) - width * right_slope)
+                        ))
+        return self.points[-1][1]
+
+    def _slope(self, index: int, endpoint: float) -> float:
+        # A weighted harmonic mean preserves monotonicity on each interval.
+        if index in (0, len(self.points) - 1):
+            return endpoint
+        (left, low), (center, mid), (right, high) = self.points[index - 1:index + 2]
+        before, after = log(center / left), log(right / center)
+        first, second = (mid - low) / before, (high - mid) / after
+        if first == 0 or second == 0 or (first > 0) != (second > 0):
+            return 0.0
+        w1, w2 = 2 * after + before, after + 2 * before
+        return (w1 + w2) / (w1 / first + w2 / second)
+
+
+def calibrate_smile(option: Option, premiums: tuple[tuple[float, float], ...], *,
+                    model: Model = "black_scholes", steps: int = 300) -> VolatilitySmile:
+    """Fit strike/premium pairs sharing the option's other inputs."""
+    return VolatilitySmile(tuple(
+        (strike, implied_volatility(replace(option, strike=strike), premium,
+                                    model=model, steps=steps))
+        for strike, premium in premiums
+    ))
