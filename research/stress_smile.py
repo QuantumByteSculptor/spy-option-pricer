@@ -1,7 +1,7 @@
 """Compare strike interpolation and prior-session volatility on matched SPY quotes."""
 
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date, timedelta
 import hashlib
 import json
@@ -50,6 +50,24 @@ def metric(rows):
     }
 
 
+def strike_violations(option, marks, *, tolerance=1e-8):
+    """Count European vertical-spread and butterfly violations on a strike grid."""
+    from math import exp
+
+    discount = exp(-option.rate * option.maturity)
+    lower, upper = (-discount, 0) if option.kind == "call" else (0, discount)
+    slopes = [(right_price - left_price) / (right - left)
+              for (left, left_price), (right, right_price) in zip(marks, marks[1:])]
+    return {
+        "vertical_checks": len(slopes),
+        "vertical_violations": sum(not lower - tolerance <= slope <= upper + tolerance
+                                   for slope in slopes),
+        "butterfly_checks": max(0, len(slopes) - 1),
+        "butterfly_violations": sum(right < left - tolerance
+                                    for left, right in zip(slopes, slopes[1:])),
+    }
+
+
 def evaluate(directory, dividend_yield):
     source = (directory / "manifest.json").read_bytes()
     manifest = json.loads(source)
@@ -57,6 +75,7 @@ def evaluate(directory, dividend_yield):
     pooled = defaultdict(list)
     daily = {}
     buckets = defaultdict(lambda: defaultdict(list))
+    arbitrage = defaultdict(Counter)
     for entry in sorted(manifest["files"], key=lambda row: row["name"]):
         day_text = entry["name"][:10]
         day = date.fromisoformat(day_text)
@@ -74,6 +93,7 @@ def evaluate(directory, dividend_yield):
             anchor_strikes = {strike for strike, _ in smile.points + prior.points}
             lower = max(smile.points[0][0], prior.points[0][0])
             upper = min(smile.points[-1][0], prior.points[-1][0])
+            today_marks = defaultdict(list)
             for strike, spot, bid, ask in chain:
                 if not lower < strike < upper or strike in anchor_strikes:
                     continue
@@ -93,11 +113,14 @@ def evaluate(directory, dividend_yield):
                 }
                 for name, vol in vols.items():
                     mark = price(target, vol)
+                    today_marks[name].append((strike, mark))
                     error = abs(mark - mid)
                     row = (bid <= mark <= ask, error, error / spread)
                     pooled[name].append(row)
                     day_rows[name].append(row)
                     buckets[bucket][name].append(row)
+            for name, marks in today_marks.items():
+                arbitrage[name].update(strike_violations(option, marks))
         if day_rows:
             daily[day_text] = {name: metric(rows) for name, rows in day_rows.items()}
         previous = current
@@ -109,6 +132,7 @@ def evaluate(directory, dividend_yield):
         "sessions": len(daily),
         "summary": {name: metric(rows) for name, rows in pooled.items()},
         "daily": daily,
+        "strike_arbitrage_checks": dict(arbitrage),
         "buckets": {bucket: {name: metric(rows) for name, rows in group.items()}
                     for bucket, group in buckets.items()},
     }

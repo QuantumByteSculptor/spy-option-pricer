@@ -161,3 +161,7 @@ These findings apply to the selected SPY quotes and Black–Scholes. The increme
 ```sh
 python3 research/stress_smile.py /path/to/options_sample_2022H2 --figures research
 ```
+
+### Strike arbitrage checks
+
+The same run checks European price slopes across adjacent held-out strikes and convexity across each consecutive strike triplet. All five methods passed all 81,580 vertical-spread checks. Of 78,870 butterfly checks per method, flat volatility failed 0, three-point linear failed 43, five-point linear failed 18, five-point cubic failed 12, and the prior-session smile failed 28. These are checks on the evaluated grid. They do not establish arbitrage freedom between grid points or across expiries.
