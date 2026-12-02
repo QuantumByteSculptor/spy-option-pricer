@@ -159,6 +159,14 @@ def file_controls(settings: BookSettings, trades: tuple[Trade, ...]) -> None:
                            mime="text/csv", width="stretch", on_click="ignore")
 
 
+def remember_scenario_days() -> None:
+    st.session_state.projected_days = st.session_state.scenario_days
+
+
+def remember_expiry_fixing() -> None:
+    st.session_state.custom_fixing = st.session_state.expiry_fixing
+
+
 def scenario_controls(trades: tuple[Trade, ...] | None,
                       settings: BookSettings) -> tuple[Scenario, float | None]:
     with st.sidebar:
@@ -172,14 +180,17 @@ def scenario_controls(trades: tuple[Trade, ...] | None,
             latest = max((trade.expiry for trade in trades if trade.expiry), default=settings.as_of)
             st.session_state.max_days = max(365, (latest - settings.as_of).days)
         limit = st.session_state.get("max_days", 365)
-        if st.session_state.get("scenario_days", 0) > limit:
-            st.session_state.scenario_days = limit
-        days = st.slider("Days forward", 0, limit, key="scenario_days")
+        st.session_state.projected_days = min(st.session_state.get("projected_days", 0), limit)
+        st.session_state.scenario_days = st.session_state.projected_days
+        days = st.slider("Days forward", 0, limit, key="scenario_days", on_change=remember_scenario_days)
         fixed = st.checkbox("Use a separate expiry fixing", key="fixed_expiry",
                             help="One hypothetical fixing applies to every option reaching expiry.")
-        fixing = st.number_input("Expiry fixing ($)", min_value=0.01, max_value=1_000_000.0,
-                                 value=float(settings.spot), step=1.0, key="expiry_fixing", disabled=not fixed)
-    return Scenario(spot_shock / 100, vol_shock, days), fixing if fixed else None
+        fixing = None
+        if fixed:
+            st.session_state.expiry_fixing = st.session_state.get("custom_fixing", float(settings.spot))
+            fixing = st.number_input("Expiry fixing ($)", min_value=0.01, max_value=1_000_000.0,
+                                     step=1.0, key="expiry_fixing", on_change=remember_expiry_fixing)
+    return Scenario(spot_shock / 100, vol_shock, days), fixing
 
 
 def money(value: float | None) -> str:
@@ -267,7 +278,8 @@ def show_greeks(engine: ScenarioEngine, selected: Scenario, fixing: float | None
     })
     unavailable = any(pd.isna(getattr(total, name)) for name in GREEK_NAMES)
     if unavailable:
-        st.caption("Blank Greeks are unavailable near a payoff kink or for zero-volatility American options.")
+        st.caption("Blank Greeks are unavailable at payoff kinks, at negligible positive volatility, "
+                   "or for zero-volatility American options.")
     if any(row.volatility == 0 for row in risk.positions):
         st.caption("At least one live option is priced at the 0% volatility floor.")
     st.subheader("Greeks vs. spot")
@@ -321,7 +333,7 @@ def main() -> None:
                    "Cash earns no interest in this scenario.")
     if settings.model == "binomial":
         st.caption(f"{AMERICAN_STEPS}-step trees include early-exercise value. Early assignment events "
-                   "are excluded. The American heatmap uses 2-point steps.")
+                   "are excluded.")
 
     pnl_tab, greek_tab = st.tabs(["Scenario P&L", "Greeks"], key="risk_view", on_change="rerun")
     if pnl_tab.open:
@@ -337,6 +349,10 @@ def main() -> None:
                 st.subheader("Spot / volatility heatmap")
                 grid = cached_heatmap(engine, selected.days_forward, fixing)
                 st.plotly_chart(pnl_heatmap(grid, selected, result.pnl), config=CONFIG, key="pnl_heatmap")
+                if settings.model == "binomial":
+                    spots, vols, _ = grid
+                    st.caption(f"Grid steps are {spots[1] - spots[0]}% for spot and "
+                               f"{vols[1] - vols[0]} points for IV. The marker uses exact shocks.")
             st.caption("Charts use the base mark as the reference. The expiry curve uses a common terminal SPY spot across expiries.")
             st.subheader("P&L contribution by position")
             contribution_table(engine, result, trades)

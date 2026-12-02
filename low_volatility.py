@@ -1,4 +1,4 @@
-"""A carry-centered binomial fallback for points outside the CRR probability range."""
+"""Equal-probability binomial pricing across volatility scenarios."""
 
 from dataclasses import replace
 from math import cosh, exp, log, sqrt
@@ -17,15 +17,22 @@ def centered_price(option: Option, volatility: float, steps: int) -> float:
     discount = 0.5 * exp(-option.rate * dt)
     ratio = up / down
     bottom = option.spot * down ** steps
-    nodes = [option.payoff(bottom * ratio ** index) for index in range(steps + 1)]
-    for level in range(steps - 1, -1, -1):
-        bottom /= down
-        spot = bottom
-        for index in range(level + 1):
-            continuation = discount * (nodes[index] + nodes[index + 1])
-            nodes[index] = (max(continuation, option.payoff(spot))
-                            if option.exercise == "american" else continuation)
-            spot *= ratio
+    strike = option.strike
+    sign = option.sign
+    nodes = [max(0.0, sign * (bottom * ratio ** index - strike))
+             for index in range(steps + 1)]
+    if option.exercise == "european":
+        for level in range(steps - 1, -1, -1):
+            for index in range(level + 1):
+                nodes[index] = discount * (nodes[index] + nodes[index + 1])
+    else:
+        for level in range(steps - 1, -1, -1):
+            bottom /= down
+            spot = bottom
+            for index in range(level + 1):
+                continuation = discount * (nodes[index] + nodes[index + 1])
+                nodes[index] = max(continuation, sign * (spot - strike))
+                spot *= ratio
     return nodes[0]
 
 

@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from functools import cached_property
 from math import exp, fsum, isclose, isfinite, nan, sqrt
+from sys import float_info
 from typing import Iterable, Literal
 
 from low_volatility import centered_greeks, centered_price
@@ -193,13 +194,6 @@ class Portfolio:
         if fixing_spot is not None and (not isfinite(fixing_spot) or fixing_spot <= 0):
             raise ValueError("Expiry fixing must be finite and positive.")
 
-    def _needs_centered_tree(self, option: Option, volatility: float) -> bool:
-        if self.model != "binomial" or volatility <= 0:
-            return False
-        return volatility <= 1.0000000001 * abs(option.rate - option.dividend_yield) * sqrt(
-            option.maturity / self.steps
-        )
-
     def _mark(self, position: Position, market: Market, elapsed: float, vol_shift: float,
               fixing: float) -> tuple[float, int, float, float | None]:
         if position.kind == "stock":
@@ -214,7 +208,7 @@ class Portfolio:
             return intrinsic, 0, intrinsic, None
         volatility = (market.volatility if position.volatility is None
                       else max(0.0, position.volatility + vol_shift))
-        if self._needs_centered_tree(option, volatility):
+        if self.model == "binomial":
             mark = centered_price(option, volatility, self.steps)
         else:
             mark = price(option, volatility, model=self.model, steps=self.steps)
@@ -235,7 +229,9 @@ class Portfolio:
             return Greeks(delta, 0.0, 0.0, 0.0, 0.0)
         if volatility == 0:
             return _zero_volatility_greeks(option)
-        if self._needs_centered_tree(option, volatility):
+        if volatility * sqrt(option.maturity) < float_info.epsilon:
+            return Greeks(nan, nan, nan, nan, nan)
+        if self.model == "binomial":
             return centered_greeks(option, volatility, self.steps)
         return greeks(option, volatility, model=self.model, steps=self.steps)
 

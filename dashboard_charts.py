@@ -78,8 +78,22 @@ def pnl_curve(values, scenario_spot: float, selected_pnl: float) -> go.Figure:
 
 def heatmap_values(engine: ScenarioEngine, days_forward: float, fixing_spot: float | None = None):
     """Build the part of the heatmap that is invariant to the selected spot and IV sliders."""
-    step = 2 if engine.portfolio.model == "binomial" else 1
-    spots, vols = SPOT_SHOCKS[::step], VOL_SHOCKS[::step]
+    spot_step, vol_step = 1, 1
+    if engine.portfolio.model == "binomial":
+        elapsed = Scenario(days_forward=days_forward).elapsed
+        live_options = sum(
+            position.kind != "stock" and position.maturity > elapsed
+            for position in engine.portfolio.positions
+        )
+        if live_options > 100:
+            spot_step, vol_step = 10, 10
+        elif live_options > 35:
+            spot_step, vol_step = 5, 5
+        elif live_options > 12:
+            spot_step, vol_step = 4, 5
+        else:
+            spot_step, vol_step = 2, 2
+    spots, vols = SPOT_SHOCKS[::spot_step], VOL_SHOCKS[::vol_step]
     values = tuple(
         tuple(engine.evaluate(Scenario(spot / 100, vol, days_forward), fixing_spot=fixing_spot).pnl
               for spot in spots)

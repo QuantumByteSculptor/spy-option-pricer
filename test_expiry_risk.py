@@ -1,4 +1,5 @@
-from math import isclose, isfinite
+from dataclasses import replace
+from math import isclose, isfinite, isnan, sqrt
 
 import pytest
 
@@ -62,3 +63,33 @@ def test_atm_near_equal_shock_and_offsetting_kinks():
     risk = engine.risk(Scenario(-0.19, days_forward=45))
     assert risk.value == 0
     assert risk.greeks.delta == risk.greeks.gamma == 0
+
+
+def test_american_call_value_is_continuous_across_former_tree_switch():
+    book = Portfolio([Position("call", 565.62, 1, exercise="american")],
+                     model="binomial", steps=80)
+    market = Market(550, 0.00313, 0.04, 0.012)
+    engine = ScenarioEngine(book, market)
+    before = engine.evaluate()
+    after = engine.evaluate(Scenario(vol_points=0.001))
+    assert 0 < after.value - before.value < 1
+
+    old_boundary = (market.rate - market.dividend_yield) * sqrt(1 / book.steps)
+    differences = [
+        book.value(replace(market, volatility=old_boundary + step))
+        - book.value(replace(market, volatility=old_boundary - step))
+        for step in (1e-5, 1e-6, 1e-7)
+    ]
+    assert 0 < differences[2] < differences[1] < differences[0] < 1
+    assert differences[2] < differences[0] / 50
+    assert book.risk(market).value == before.value
+
+
+@pytest.mark.parametrize("model, exercise", [("black_scholes", "european"), ("binomial", "american")])
+def test_negligible_positive_volatility_has_a_mark_and_unavailable_greeks(model, exercise):
+    book = Portfolio([Position("call", 550, 30 / 365, exercise=exercise, volatility=1e-308)],
+                     model=model, steps=80)
+    market = Market(550, 0.2, 0.04, 0.012)
+    risk = book.risk(market)
+    assert risk.value == book.value(market) > 0
+    assert isnan(risk.greeks.delta) and isnan(risk.greeks.vega)

@@ -151,3 +151,87 @@ def test_import_rejects_bad_csv_and_applies_valid_positions(local_book, monkeypa
     assert not app.exception
     assert app.success[0].value == "Imported 1 position."
     assert metric(app, "Scenario P&L since entry") == "$500.00"
+
+
+def test_projection_survives_slider_range_changes(local_book):
+    as_of = date(2026, 12, 2)
+    save_book(local_book, BookSettings(as_of),
+              (Trade("call", "long", 1, 550, as_of + timedelta(days=100)),))
+    app = run_app()
+    app.slider(key="scenario_days").set_value(42).run()
+    edit(app, {0: {"Expiry": (as_of + timedelta(days=400)).isoformat()}})
+    assert not app.exception
+    assert app.slider(key="scenario_days").value == 42
+    assert any((as_of + timedelta(days=42)).isoformat() in item.value for item in app.markdown)
+
+    app.slider(key="scenario_days").set_value(391).run()
+    edit(app, {0: {"Expiry": (as_of + timedelta(days=100)).isoformat()}})
+    assert not app.exception
+    assert app.slider(key="scenario_days").value == 365
+
+
+def test_fixing_follows_base_spot_until_edited(local_book):
+    as_of = date(2026, 12, 2)
+    save_book(local_book, BookSettings(as_of),
+              (Trade("call", "long", 1, 600, as_of + timedelta(days=30)),))
+    app = run_app()
+    app.number_input(key="spot").set_value(650.0)
+    app.slider(key="scenario_days").set_value(31)
+    app.checkbox(key="fixed_expiry").check().run()
+    assert not app.exception
+    assert app.number_input(key="expiry_fixing").value == 650.0
+    assert metric(app, "Scenario portfolio mark") == "$5,000.00"
+
+    app.number_input(key="spot").set_value(670.0).run()
+    assert app.number_input(key="expiry_fixing").value == 670.0
+    app.number_input(key="expiry_fixing").set_value(580.0).run()
+    assert metric(app, "Scenario portfolio mark") == "$0.00"
+    app.checkbox(key="fixed_expiry").uncheck().run()
+    app.number_input(key="spot").set_value(700.0)
+    app.checkbox(key="fixed_expiry").check().run()
+    assert not app.exception
+    assert app.number_input(key="expiry_fixing").value == 580.0
+    assert metric(app, "Scenario portfolio mark") == "$0.00"
+
+
+def test_greeks_view_handles_tiny_imported_volatility(local_book):
+    import pandas as pd
+
+    from portfolio_store import read_csv
+
+    settings = BookSettings(date(2026, 12, 2))
+    csv = ("type,side,quantity,strike,expiry,entry_price,iv_pct\n"
+           "call,long,1,550,2027-01-01,,1e-306")
+    save_book(local_book, settings, read_csv(csv, settings))
+    app = run_app()
+    app.session_state["risk_view"] = "Greeks"
+    app.run()
+    assert not app.exception
+    assert pd.isna(app.dataframe[-1].value.loc[1, "Vega ($ for +1 vol pt)"])
+    assert any("negligible positive volatility" in element.value for element in app.caption)
+
+
+@pytest.mark.parametrize(("live_options", "days", "shape"),
+                         [(1, 0, (21, 11)), (20, 0, (11, 5)), (50, 0, (9, 5)),
+                          (500, 0, (5, 3)), (500, 31, (21, 11))])
+def test_american_heatmap_grid_scales_with_live_options(monkeypatch, live_options, days, shape):
+    from types import SimpleNamespace
+
+    from dashboard_charts import heatmap_values
+    from portfolio import Market, Portfolio, Position
+    from scenarios import ScenarioEngine
+
+    book = Portfolio([Position("call", 550 + i, 30/365, exercise="american")
+                      for i in range(live_options)], model="binomial")
+    evaluations = []
+
+    def evaluate(engine, scenario, *, fixing_spot):
+        evaluations.append(scenario)
+        return SimpleNamespace(pnl=0)
+
+    monkeypatch.setattr(ScenarioEngine, "evaluate", evaluate)
+    spots, vols, _ = heatmap_values(ScenarioEngine(book, Market(550, 0.2)), days)
+    assert (len(spots), len(vols)) == shape
+    assert len(evaluations) == shape[0] * shape[1]
+    assert (spots[0], spots[-1], vols[0], vols[-1]) == (-20, 20, -10, 10)
+    assert 0 in spots and 0 in vols

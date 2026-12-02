@@ -13,8 +13,10 @@ accuracy changes when an entire expiry is missing.
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt pytest
-python -m streamlit run app.py
+python -m streamlit run app.py --server.address 127.0.0.1
 ```
+
+Streamlit binds to `127.0.0.1` for local access to the saved portfolio.
 
 ### Positions and local files
 
@@ -57,15 +59,16 @@ and 12 days forward. The images are offline renders of the Streamlit output.
   calendar days. A blank leg IV inherits the base IV. The same point shock
   applies to every option, with a volatility floor of zero.
 - European Black–Scholes and an 80-step American binomial model both reprice
-  live options in full. The American model uses a carry-centered binomial
-  tree in the low-volatility region where CRR probabilities are invalid.
-  The American heatmap uses 2-point steps on both axes. The chosen scenario
-  marker always uses the exact selected inputs.
+  live options in full. The portfolio's binomial model uses equal-probability,
+  carry-centered nodes across the volatility range. The standalone pricer
+  also provides the CRR model. The American heatmap uses a coarser grid as
+  the number of live options grows. The marker uses the exact selected inputs.
 - American prices include the value of early exercise. The scenario path
   assumes positions remain open until expiry. At expiry, in-the-money
   legs exchange shares and strike cash, and the scenario carries both
   forward. A separate expiry fixing can hold the delivery decision
   constant while the delivered shares are revalued at the shocked spot.
+  The optional fixing follows the base spot until you enter a value.
   With the default common-spot assumption, each scenario uses its own SPY
   spot for all expiry fixings. Cash earns no interest in this projection.
 - Exact breakevens and P&L bounds cover the full nonnegative spot range
@@ -75,8 +78,8 @@ and 12 days forward. The images are offline renders of the Streamlit output.
   omit exact extrema, which depend on the sequence of expiry fixings.
 - The dollar view uses delta × 1% of spot, ½ × gamma × (1% of spot)²,
   vega × 0.01, theta ÷ 365, and rho × 0.01. NaN values in the Greek table
-  represent unavailable sensitivities at payoff kinks or for live
-  zero-volatility American options.
+  represent unavailable sensitivities at payoff kinks, at negligible
+  positive volatility, or for live zero-volatility American options.
 
 Run pricing, scenario, persistence, and Streamlit interaction tests with
 `python -m pytest -q`. Install the dashboard requirements to run the
