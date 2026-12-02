@@ -44,7 +44,7 @@ and 12 days forward. The images are offline renders of the Streamlit output.
 
 [Calendar ratio spread setup](docs/screenshots/02-calendar-ratio-preview.png) ·
 [Greeks by leg and portfolio](docs/screenshots/03-greeks-by-leg-preview.png) ·
-[Research note on positive gamma and theta](research/gamma-theta-spread-echeances.md)
+[Research note on positive gamma and theta](research/gamma-theta-calendar-spread.md)
 
 ### Valuation and settlement
 
