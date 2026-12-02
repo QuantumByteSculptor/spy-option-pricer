@@ -1,4 +1,4 @@
-# SPY option pricer
+# SPY option pricer and portfolio risk dashboard
 
 Price vanilla calls and puts with dividend-adjusted Black–Scholes for European exercise or a Cox–Ross–Rubinstein (CRR) tree for European and American exercise. Both models compute delta, gamma, vega, theta, rho, and implied volatility. The API takes market inputs directly and works with any ticker.
 
@@ -6,6 +6,81 @@ Price vanilla calls and puts with dividend-adjusted Black–Scholes for European
 eligible held-out SPY 2024 marks and 97.42% of eligible held-out QQQ 2025
 marks fall within the quoted bid–ask. The project also reports how
 accuracy changes when an entire expiry is missing.
+
+## SPY portfolio risk dashboard
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt pytest
+python -m streamlit run app.py
+```
+
+### Positions and local files
+
+- The four presets are covered call, straddle, put spread, and iron condor.
+  Edit the ISO expiry date, quantity, strike, entry price, and optional
+  implied volatility for each leg. Enter option premiums per share. The
+  dashboard applies the 100-share contract multiplier.
+- **Save portfolio locally** stores the positions, valuation date, model,
+  and base market inputs in `~/.spy-portfolio-risk/portfolio.json`. A new
+  session restores that file. Set `SPY_PORTFOLIO_PATH` to choose another
+  location. Scenario sliders start at zero in a new session.
+- Use **Export positions CSV** to back up or transfer positions. Import
+  validates the entire file before replacing the current positions and uses
+  the active valuation date. Exported CSV files contain positions only.
+  This example uses a valuation date on or before February 19, 2027.
+
+```csv
+type,side,quantity,strike,expiry,entry_price,iv_pct
+stock,long,100,,,535,
+call,short,1,575,2027-02-19,4.25,22.5
+```
+
+![Dashboard overview with scenario P&L and a spot/volatility heatmap](docs/screenshots/01-overview-preview.png)
+
+The iron-condor preview uses a +3% spot shock, a +4-point volatility shock,
+and 12 days forward. The images are offline renders of the Streamlit output.
+
+[Calendar ratio spread setup](docs/screenshots/02-calendar-ratio-preview.png) ·
+[Greeks by leg and portfolio](docs/screenshots/03-greeks-by-leg-preview.png) ·
+[Research note on positive gamma and theta](research/gamma-theta-spread-echeances.md)
+
+### Valuation and settlement
+
+- **Scenario P&L vs. base** is the stressed mark minus the unshocked model
+  mark. **P&L since entry** subtracts signed entry cost from the mark.
+  Entry-based P&L requires a price for every leg at the portfolio level.
+  The contribution table shows both measures per leg. Charts use the base
+  mark as their reference.
+- Stress spot by ±20%, volatility by ±10 percentage points, and advance in
+  calendar days. A blank leg IV inherits the base IV. The same point shock
+  applies to every option, with a volatility floor of zero.
+- European Black–Scholes and an 80-step American binomial model both reprice
+  live options in full. The American model uses a carry-centered binomial
+  tree in the low-volatility region where CRR probabilities are invalid.
+  The American heatmap uses 2-point steps on both axes. The chosen scenario
+  marker always uses the exact selected inputs.
+- American prices include the value of early exercise. The scenario path
+  assumes positions remain open until expiry. At expiry, in-the-money
+  legs exchange shares and strike cash, and the scenario carries both
+  forward. A separate expiry fixing can hold the delivery decision
+  constant while the delivered shares are revalued at the shocked spot.
+  With the default common-spot assumption, each scenario uses its own SPY
+  spot for all expiry fixings. Cash earns no interest in this projection.
+- Exact breakevens and P&L bounds cover the full nonnegative spot range
+  when option legs share an expiry. Unbounded tails are identified.
+  The calculation uses entry prices when all are available and the base
+  mark otherwise. Mixed expiries keep the common-spot payoff curve and
+  omit exact extrema, which depend on the sequence of expiry fixings.
+- The dollar view uses delta × 1% of spot, ½ × gamma × (1% of spot)²,
+  vega × 0.01, theta ÷ 365, and rho × 0.01. NaN values in the Greek table
+  represent unavailable sensitivities at payoff kinks or for live
+  zero-volatility American options.
+
+Run pricing, scenario, persistence, and Streamlit interaction tests with
+`python -m pytest -q`. Install the dashboard requirements to run the
+Streamlit tests.
 
 ## Quick start
 
@@ -18,7 +93,7 @@ python3 -m unittest -v
 The first example prices a strike grid from illustrative quotes and prints
 its calibration strikes and supported range. The second uses a published
 historical SPY snapshot. The library uses the Python standard library;
-data preparation and charting dependencies are only needed for research.
+the dashboard and research scripts have their own dependencies.
 
 ## Value a strike from your own quotes
 
