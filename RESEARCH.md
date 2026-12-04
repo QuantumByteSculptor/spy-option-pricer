@@ -42,8 +42,7 @@ The curves show the American CRR price minus the European CRR price at 15% volat
 
 For each model, fit volatility to one contract's midpoint and use that volatility to price the other contract without refitting. Divide the signed error from the held-out midpoint by that contract's full bid–ask width. Values between −0.5 and +0.5 fall within the held-out spread. Both folds use the same SPY snapshot, strike, and expiry. This tests transfer between the call and put at that snapshot only. Both models predict outside the spread in both directions. The call is overpredicted by 6.7–6.8 spread widths, and the put is underpredicted by 16.7–17.1 spread widths.
 
-To regenerate the figures and PDF in a virtual environment, install
-`research/requirements.txt` with pip and run `python3 research/build.py`.
+To regenerate the benchmark figures, install `research/requirements.txt` and run `python3 research/benchmarks.py`.
 
 ## Historical validation on held-out SPY strikes
 
@@ -488,8 +487,7 @@ Prepare the 2024 CSV as described above, then run one command for the
 quote-budget, expiry holdout, error-band, and one-quote refresh figures.
 The output directory receives the PNGs and aggregate JSON used to
 compare methods. Add `--full` for the older smile stress tests and
-historical quote validations. Run `python3 research/build.py` separately
-to regenerate the CRR convergence and runtime benchmark and the research-note PDF.
+historical quote validations. Run `python3 research/benchmarks.py` separately to regenerate the CRR convergence and runtime figures.
 
 ```sh
 python3 research/reproduce.py /path/to/options_sample_2022H2 /tmp/spy-2024.csv --output /tmp/spy-pricer-results
