@@ -15,7 +15,7 @@ class ExpiryPricingContext:
     def __post_init__(self):
         if (not all(map(isfinite, (self.spot, self.strike, self.anchor_spread)))
                 or self.spot <= 0 or self.strike <= 0 or self.anchor_spread < 0
-                or self.expiry_gap_days <= 0):
+                or not isfinite(self.expiry_gap_days) or self.expiry_gap_days <= 0):
             raise ValueError("Expected finite nonnegative spreads and positive inputs.")
 
     @property

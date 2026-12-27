@@ -61,6 +61,14 @@ class ErrorBandTests(unittest.TestCase):
             ExpiryErrorBands(1e308, ()).interval(1, ExpiryPricingContext(100, 100, 7, 0))
 
 
+    def test_error_band_context_rejects_nonfinite_expiry_gaps(self):
+        from uncertainty import ExpiryPricingContext
+
+        for gap in (float("nan"), float("inf")):
+            with self.subTest(gap=gap):
+                with self.assertRaises(ValueError):
+                    ExpiryPricingContext(100, 100, gap, 0.01)
+
     def test_error_bands_scale_with_spot_and_fall_back_on_sparse_segments(self):
         from uncertainty import ExpiryErrorBands, ExpiryPricingContext
 
@@ -186,6 +194,14 @@ class PricerTests(unittest.TestCase):
                 self.assertTrue(0 < premium < 1e-10)
                 self.assertAlmostEqual(implied_volatility(call, premium, model=model),
                                        0.10, places=10)
+
+    def test_implied_volatility_for_tiny_atm_volatility(self):
+        call = Option(100, 100, 1, 0, 0, "call")
+        for model in ("black_scholes", "binomial"):
+            with self.subTest(model=model):
+                premium = price(call, 1e-20, model=model, steps=20)
+                fitted = implied_volatility(call, premium, model=model, steps=20)
+                self.assertAlmostEqual(fitted / 1e-20, 1, places=10)
 
     def test_crr_prices_when_terminal_spots_overflow(self):
         call = Option(100, 100, 30, 0.02, 0.02, "call")

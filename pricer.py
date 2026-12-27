@@ -276,7 +276,7 @@ def implied_volatility(option: Option, market_price: float, *,
     if market_price == upper_price:
         return high
 
-    for _ in range(60):
+    while True:
         midpoint = low + (high - low) / 2
         if high - low <= 1e-12 * high or midpoint in (low, high):
             return midpoint
@@ -287,7 +287,6 @@ def implied_volatility(option: Option, market_price: float, *,
             low = midpoint
         else:
             high = midpoint
-    return low + (high - low) / 2
 
 
 @dataclass(frozen=True)
