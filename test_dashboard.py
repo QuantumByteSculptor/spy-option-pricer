@@ -71,6 +71,7 @@ def test_presets_scenario_controls_and_lazy_tabs(local_book):
     assert "Delta ($ for +1% spot)" in app.dataframe[-1].value
     app.get("button_group")[0].set_value("Sensitivities").run()
     assert "Delta (shares)" in app.dataframe[-1].value
+    assert not any("Binomial gamma" in hint.value for hint in app.caption)
 
 
 def test_local_restore_save_and_entry_pnl(local_book):
@@ -99,6 +100,7 @@ def test_american_closeout_and_leg_volatility(local_book):
     app.selectbox(key="model").select("binomial")
     app.slider(key="vol_shock").set_value(-10).run()
     assert not app.exception
+    assert any("Binomial gamma" in hint.value for hint in app.caption)
     assert app.dataframe[-1].value.loc[1, "Scenario IV (%)"] == pytest.approx(7)
     edit(app, {0: {"Expiry": (as_of + timedelta(days=30)).isoformat()}})
     app.slider(key="scenario_days").set_value(29).run()

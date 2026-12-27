@@ -4,6 +4,7 @@ from math import isclose, isfinite, isnan, sqrt
 import pytest
 
 from portfolio import Market, Portfolio, Position
+from pricer import greeks
 from scenarios import Scenario, ScenarioEngine, expiry_profile
 
 
@@ -63,6 +64,44 @@ def test_atm_near_equal_shock_and_offsetting_kinks():
     risk = engine.risk(Scenario(-0.19, days_forward=45))
     assert risk.value == 0
     assert risk.greeks.delta == risk.greeks.gamma == 0
+
+
+def test_american_call_gamma_is_stable_across_adjacent_tree_sizes():
+    market = Market(100, 0.20, 0.04, 0)
+    for strike in (100, 105):
+        call = Position("call", strike, 45 / 365, exercise="american")
+        european = replace(call, exercise="european").option(market, 0)
+        expected = 100 * greeks(european, market.volatility).gamma
+        for steps in (79, 80, 81, 160):
+            book = Portfolio([call], model="binomial", steps=steps)
+            assert book.risk(market).greeks.gamma == pytest.approx(expected, rel=0.015)
+
+
+def test_american_put_gamma_with_early_exercise():
+    market = Market(100, 0.20, 0.04, 0.012)
+    put = Position("put", 105, 45 / 365, exercise="american")
+    book = Portfolio([put], model="binomial", steps=80)
+    reference = greeks(put.option(market, 0), market.volatility, model="binomial", steps=400)
+    assert book.risk(market).greeks.gamma == pytest.approx(100 * reference.gamma, rel=0.02)
+
+
+def test_binomial_gamma_is_zero_in_the_immediate_exercise_region():
+    market = Market(100, 0.15, 0.04, 0.012)
+    book = Portfolio([Position("put", 110, 45 / 365, exercise="american")],
+                     model="binomial", steps=80)
+    for spot in (99.9, 100, 100.1):
+        risk = book.risk(replace(market, spot=spot))
+        assert risk.value == pytest.approx((110 - spot) * 100)
+        assert risk.greeks.gamma == 0
+
+
+def test_binomial_gamma_is_blank_when_nodes_are_too_close():
+    market = Market(100, 1e-10, 0.04, 0)
+    book = Portfolio([Position("call", 100, 45 / 365, exercise="american")],
+                     model="binomial", steps=80)
+    risk = book.risk(market)
+    assert risk.value == book.value(market) > 0
+    assert isfinite(risk.greeks.delta) and isnan(risk.greeks.gamma)
 
 
 def test_american_call_value_is_continuous_across_former_tree_switch():

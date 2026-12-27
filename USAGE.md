@@ -58,8 +58,13 @@ and 12 days forward. The images are offline renders of the Streamlit output.
   carry-centered nodes across the volatility range. The standalone pricer
   also provides the CRR model. The American heatmap uses a coarser grid as
   the number of live options grows. The marker uses the exact selected inputs.
-  The dashboard estimates binomial gamma with a 0.1% spot bump. It can be
-  close to zero or spike as a lattice node crosses the strike.
+  The dashboard uses a 0.1% spot bump for binomial delta. For gamma it
+  compares slopes one lattice interval on each side of spot, accounting
+  for unequal spot increments. Gamma is set to zero when the American mark
+  matches positive intrinsic value within a relative tolerance of `1e-12`.
+  The estimate can vary with step count, especially near expiry or the
+  early-exercise boundary. Gamma is blank
+  when the log spacing is below the square root of machine epsilon.
 - American prices include the value of early exercise. The scenario path
   assumes positions remain open until expiry. At expiry, in-the-money
   legs exchange shares and strike cash, and the scenario carries both

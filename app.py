@@ -276,6 +276,9 @@ def show_greeks(engine: ScenarioEngine, selected: Scenario, fixing: float | None
         "Cash settlement flow ($)": st.column_config.NumberColumn(format="dollar"),
         **{name: st.column_config.NumberColumn(format="%.3f") for name in headings},
     })
+    if engine.portfolio.model == "binomial":
+        st.caption("Binomial gamma uses one lattice interval on each side of spot. It can vary "
+                   "with the step count, especially near expiry or the early-exercise boundary.")
     unavailable = any(pd.isna(getattr(total, name)) for name in GREEK_NAMES)
     if unavailable:
         st.caption("Blank Greeks are unavailable at payoff kinks, at negligible positive volatility, "

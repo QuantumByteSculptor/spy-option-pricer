@@ -1,7 +1,8 @@
 """Equal-probability binomial pricing across volatility scenarios."""
 
 from dataclasses import replace
-from math import cosh, exp, log, sqrt
+from math import cosh, exp, isclose, log, nan, sqrt
+from sys import float_info
 
 from pricer import Greeks, Option, price
 
@@ -47,9 +48,25 @@ def centered_greeks(option: Option, volatility: float, steps: int) -> Greeks:
     rate_step = 0.0001
     up = value(spot=option.spot + spot_step)
     down = value(spot=option.spot - spot_step)
+
+    # A fixed small bump can miss all payoff kinks on a discrete tree.
+    # Shift one node each way in log spot and use the unequal spot intervals.
+    spacing = 2 * volatility * sqrt(option.maturity / steps)
+    gamma = nan
+    if spacing >= sqrt(float_info.epsilon):
+        center = value()
+        intrinsic = option.payoff(option.spot)
+        if (option.exercise == "american" and intrinsic > 0
+                and isclose(center, intrinsic, rel_tol=1e-12)):
+            gamma = 0.0  # Immediate exercise is locally linear in spot.
+        else:
+            high, low = option.spot * exp(spacing), option.spot * exp(-spacing)
+            right = (value(spot=high) - center) / (high - option.spot)
+            left = (center - value(spot=low)) / (option.spot - low)
+            gamma = 2 * (right - left) / (high - low)
     return Greeks(
         (up - down) / (2 * spot_step),
-        (up - 2 * value() + down) / spot_step ** 2,
+        gamma,
         (centered_price(option, volatility + vol_step, steps)
          - centered_price(option, volatility - vol_step, steps)) / (2 * vol_step),
         (value(maturity=option.maturity - maturity_step)
