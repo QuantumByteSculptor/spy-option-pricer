@@ -2,7 +2,7 @@
 
 A Python pricer for vanilla options and a local Streamlit dashboard for portfolio risk. The pricing library accepts market inputs for any ticker. The empirical benchmarks use SPY and QQQ quotes.
 
-[Dashboard](#spy-portfolio-risk-dashboard) · [Pricing examples](USAGE.md#quick-start) · [Research](RESEARCH.md) · [MIT license](LICENSE)
+[SPY and QQQ research note (PDF)](research/presentation-pricer.pdf) · [Dashboard](#spy-portfolio-risk-dashboard) · [Pricing examples](USAGE.md#quick-start) · [Research](RESEARCH.md) · [MIT license](LICENSE)
 
 ## SPY portfolio risk dashboard
 
@@ -14,7 +14,7 @@ Build a portfolio of option and stock legs, then inspect payoff, Greeks, and sce
 
 ## Quick start
 
-From the repository root, start the dashboard locally.
+From the repository root, start the dashboard locally with Python 3.11 or newer.
 
 ```sh
 python3 -m venv .venv
@@ -27,14 +27,16 @@ For a standard-library pricing example, run `python3 example_spy.py`. The librar
 
 ## Research note and benchmarks
 
-| Held-out sample | Prices within the quoted bid–ask |
-| --- | ---: |
-| SPY 2024 | 95.58% |
-| QQQ 2025 | 97.42% |
+How often does an estimated price fall inside the quoted bid–ask spread? This exploratory comparison uses nine same-session quotes per expiry and option type. All three methods use the same anchors and the same eligible held-out strikes between the outer anchors.
 
-Each result uses nine same-session calibration quotes and the research protocol’s eligible held-out marks. The report documents the sample, assumptions, and separate experiments in which the target expiry is withheld.
+| Sample | Held-out quotes | Linear midpoint | Linear IV | Cubic IV with strike repair |
+| --- | ---: | ---: | ---: | ---: |
+| SPY 2024 | 190,241 | 38.00% | 85.03% | 95.58% |
+| QQQ 2025 (Jan 2–Dec 15) | 142,018 | 62.21% | 96.76% | 97.42% |
 
-[Research results and reproduction commands](RESEARCH.md) · [Research note](research/spy-option-pricing.pdf)
+The repair left no vertical-spread or butterfly violations on the tested strike grids. In a separate experiment, withholding the entire expiry and interpolating total variance from neighboring expiries gave 37.44% coverage on SPY and 49.54% on QQQ. Both experiments use historical quotes and European pricing on ETF options that allow early exercise.
+
+[Research results and reproduction commands](RESEARCH.md) · [SPY 2019 pricing note](research/spy-option-pricing.pdf)
 
 ## Tests
 

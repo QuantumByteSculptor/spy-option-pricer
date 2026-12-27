@@ -58,6 +58,8 @@ and 12 days forward. The images are offline renders of the Streamlit output.
   carry-centered nodes across the volatility range. The standalone pricer
   also provides the CRR model. The American heatmap uses a coarser grid as
   the number of live options grows. The marker uses the exact selected inputs.
+  The dashboard estimates binomial gamma with a 0.1% spot bump. It can be
+  close to zero or spike as a lattice node crosses the strike.
 - American prices include the value of early exercise. The scenario path
   assumes positions remain open until expiry. At expiry, in-the-money
   legs exchange shares and strike cash, and the scenario carries both
@@ -85,7 +87,7 @@ Streamlit tests.
 ```sh
 python3 example_smile.py
 python3 example_spy.py
-python3 -m unittest -v
+python3 -m unittest -v test_pricer
 ```
 
 The first example prices a strike grid from illustrative quotes and prints
@@ -115,16 +117,16 @@ The JSON output records the calibration quotes, fitted annualized
 volatilities, supported strike range, and estimated prices per share.
 Provide all requested strikes in one call so the convexity repair sees
 the complete grid. Each target must be within the range of calibration
-strikes. The command uses the European smile validated in the research
+strikes. The command uses the European smile evaluated in the research
 benchmarks. Use the Python pricing API for American CRR exercise.
 
 ## Historical SPY example
 
-From this directory, run the example and tests with Python 3.10 or newer. The project uses the standard library.
+From this directory, run the example and pricing tests with Python 3.10 or newer. These use the standard library.
 
 ```sh
 python3 example_spy.py
-python3 -m unittest -v
+python3 -m unittest -v test_pricer
 ```
 
 On September 10, 2019 at 16:00, the published SPY spot was $298.09. Both options had a $300 strike and a December 20, 2019 expiration. The example uses the bid–ask midpoint for each contract. The source displays the quote time without a time zone. [Historical Option Data](https://historicaloptiondata.com/data-structure/)

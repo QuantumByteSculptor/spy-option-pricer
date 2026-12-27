@@ -10,7 +10,9 @@
 
 ## Research note and benchmarks
 
-The [two-page research note](research/spy-option-pricing.pdf) describes the pricing models, benchmark setup, and limitations of the historical SPY example.
+[Strike Interpolation and Missing-Expiry Pricing in ETF Options](research/presentation-pricer.pdf) summarizes the [matched comparisons](#matched-nine-quote-baselines) and the [missing-expiry experiment](#pricing-an-entirely-held-out-expiry).
+
+The [SPY 2019 note](research/spy-option-pricing.pdf) describes the pricing models, benchmark setup, and limitations of the historical SPY example.
 
 ### CRR convergence and runtime
 
@@ -50,7 +52,7 @@ The [HistoricalData.net options sample](https://historicaldata.net/samples.html)
 
 For each session, expiry, and option type, both models calibrate separately to the midpoint of the strike closest to spot. They then use that volatility to price every other eligible strike in the group. Only groups where both models can calibrate enter the comparison. Rates use the sample's daily Treasury curve, interpolated in maturity and used as a continuous-rate proxy. The base run assumes a constant 1.80% dividend yield and uses 80 CRR steps.
 
-The test measures same-session transfer across strikes under a flat-volatility assumption. Coverage depends on the quote filters, the observed spread widths, and the chosen rate and dividend inputs. The underlying close and option quotes may be recorded at different times. The aggregate results below include no raw quotes.
+The test measures the cost of applying one near-ATM implied volatility across strikes in the presence of SPY skew. It does not rank the pricing models. The paired comparison below uses identical held-out strikes to compare flat volatility with a three-anchor smile. Coverage depends on the quote filters, the observed spread widths, and the chosen rate and dividend inputs. The underlying close and option quotes may be recorded at different times. The aggregate results below include no raw quotes.
 
 The run scored **181,772 held-out quotes** across **127 sessions** and **2,932** of **2,932** eligible groups.
 
@@ -145,7 +147,7 @@ python3 research/stress_smile.py /path/to/options_sample_2022H2 --figures resear
 
 ### Strike arbitrage checks
 
-The same run checks European price slopes across adjacent held-out strikes and convexity across each consecutive strike triplet. All five methods passed all 81,580 vertical-spread checks. Of 78,870 butterfly checks per method, flat volatility failed 0, three-point linear failed 43, five-point linear failed 18, five-point cubic failed 12, and the prior-session smile failed 28. These are checks on the evaluated grid. They do not establish arbitrage freedom between grid points or across expiries.
+The same run checks European price slopes across adjacent held-out strikes and convexity across each consecutive strike triplet. All six methods passed all 81,580 vertical-spread checks. Of 78,870 butterfly checks per method, flat volatility failed 0, three-point linear failed 43, five-point linear failed 18, five-point cubic failed 12, repaired cubic failed 0, and the prior-session smile failed 28. These are checks on the evaluated grid. They do not establish arbitrage freedom between grid points or across expiries.
 
 
 ### Convex repair across underlyings
@@ -315,9 +317,9 @@ the eventual calibration range. The JSON report counts groups excluded
 for insufficient distinct calibration strikes, lack of test strikes,
 or failed implied-volatility calibration.
 
- The nine-quote variant reduced the
-daily median error versus five quotes on every scored session in both
-periods. On 2024, it also reduced the 90th-percentile absolute error
+The nine-quote variant reduced the
+daily median error versus five quotes on every scored session in all three
+samples. In 2024, it also reduced the 90th-percentile absolute error
 from $0.137 to $0.042 per share. All repaired grids passed the reported
 vertical-spread and butterfly checks. These figures apply to eligible
 expiry groups with enough contemporaneous quotes and to strikes within
@@ -436,7 +438,7 @@ python3 research/quote_budget.py /path/to/options_sample_2022H2 /tmp/spy-2024.cs
 
 ### Research roadmap
 
-1. **Keep the validated strike pricer as the baseline.** Keep calendar
+1. **Keep the strike interpolation experiment as the baseline.** Keep calendar
    pooling experimental until it shows a measurable benefit.
 2. **Measure uncertainty when quotes are sparse.** Fit a pricing-error
    band on earlier sessions, freeze its parameters, and check its actual
@@ -473,7 +475,7 @@ quotes in 2025. The global band is narrower and exceeds the nominal
 target in both samples. With the entire expiry hidden, the QQQ point
 estimate lands inside the market bid–ask on 49.54% of quotes, with a
 median absolute error of $0.127 per share.
-The segmented band is narrower away from the spot ($0.84 vs $0.89)
+On SPY 2024, the segmented band is narrower away from the spot ($0.84 vs $0.89)
 and wider for longer gaps ($1.03 vs $0.89). These are empirical bands,
 with no guarantee of future coverage. `ExpiryErrorBands.interval`
 defaults to the global band. Pass `segmented=True` to use the segment
@@ -482,6 +484,18 @@ radii. The reproduction report records the fitted radii.
 ![Midpoint coverage and width of frozen SPY expiry error bands](research/spy-expiry-uncertainty.png)
 
 ### Reproduce the release figures
+
+For the exact input versions, see the [SHA-256 checksums](research/inputs.sha256).
+The two Parquet pairs come from [archive revision 37f6c45](https://github.com/anahatsingh-ui/options-dataset-hist/tree/37f6c456fe1a4775c875673fb8ef907d5cd2fd66).
+Keep the SPY and QQQ files in separate directories. Each pair uses its own
+unadjusted `close`. The [DGS3MO series](https://fred.stlouisfed.org/series/DGS3MO)
+uses percentages. Supply `observation_date,DGS3MO` or `DATE,DGS3MO` covering
+both years. The preparation step uses the last available rate on or before
+each session. The checksums for the prepared CSVs use DuckDB 1.5.3.
+The [2022 sample](https://historicaldata.net/samples.html) includes its own
+rate curves. The repository contains aggregate results only. The MIT license
+covers the code. See the [provider’s terms](https://historicaldata.net/terms.html#license)
+for the 2022 data.
 
 Prepare the 2024 CSV as described above, then run one command for the
 quote-budget, expiry holdout, error-band, and one-quote refresh figures.
@@ -499,6 +513,9 @@ To include QQQ 2025, download the QQQ Parquets from the
 and a [DGS3MO CSV](https://fred.stlouisfed.org/series/DGS3MO) covering the
 sample dates. The QQQ run uses a constant 0.60% dividend-yield assumption.
 The point-estimation protocol and the SPY 2022 error-band fit are unchanged.
+Use the QQQ underlying file here. It has the same name as the SPY file.
+For matched linear baselines and bootstrap intervals, run the separate
+[`quote_budget.py --baselines` command](#matched-nine-quote-baselines).
 
 ```sh
 python3 research/prepare_dubach.py options_2025.parquet underlying_prices.parquet DGS3MO_2025.csv /tmp/qqq-2025.csv
