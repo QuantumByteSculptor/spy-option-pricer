@@ -27,14 +27,16 @@ For a standard-library pricing example, run `python3 example_spy.py`. The librar
 
 ## Research note and benchmarks
 
-How often does an estimated price fall inside the quoted bid–ask spread? This exploratory comparison uses nine same-session quotes per expiry and option type. All three methods use the same anchors and the same eligible held-out strikes between the outer anchors.
+How often does an estimated price fall inside the quoted bid–ask spread? This exploratory comparison uses nine same-session quotes per expiry and option type. The methods interpolate either quote midpoints or implied volatility (IV). All use the same anchors and eligible held-out strikes between the outer anchors.
 
 | Sample | Held-out quotes | Linear midpoint | Linear IV | Cubic IV with strike repair |
 | --- | ---: | ---: | ---: | ---: |
 | SPY 2024 | 190,241 | 38.00% | 85.03% | 95.58% |
 | QQQ 2025 (Jan 2–Dec 15) | 142,018 | 62.21% | 96.76% | 97.42% |
 
-The repair left no vertical-spread or butterfly violations on the tested strike grids. In a separate experiment, withholding the entire expiry and interpolating total variance from neighboring expiries gave 37.44% coverage on SPY and 49.54% on QQQ. Both experiments use historical quotes and European pricing on ETF options that allow early exercise.
+The repair left no vertical-spread or butterfly violations on the tested strike grids. [Some adjacent expiries still show inconsistencies](RESEARCH.md#calendar-checks-on-adjacent-grids).
+
+In a separate experiment, withholding the entire expiry and interpolating total variance from neighboring expiries gave 37.44% coverage on SPY and 49.54% on QQQ. Both experiments use historical quotes and European pricing on ETF options that allow early exercise.
 
 [Research results and reproduction commands](RESEARCH.md) · [SPY 2019 pricing note](research/spy-option-pricing.pdf)
 

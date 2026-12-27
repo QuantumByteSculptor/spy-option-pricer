@@ -6,6 +6,8 @@
 - [Independent SPY 2024 validation](#independent-validation-on-spy-in-2024)
 - [Same-session quote budget](#how-many-fresh-quotes-does-the-smile-need)
 - [Missing-expiry experiments](#pricing-an-entirely-held-out-expiry)
+- [Additional historical samples](#additional-historical-samples)
+- [Calendar checks](#calendar-checks-on-adjacent-grids)
 - [Reproduce the release figures](#reproduce-the-release-figures)
 
 ## Research note and benchmarks
@@ -48,7 +50,7 @@ To regenerate the benchmark figures, install `research/requirements.txt` and run
 
 ## Historical validation on held-out SPY strikes
 
-The [HistoricalData.net options sample](https://historicaldata.net/samples.html) contains 127 sessions from July to December 2022. The validation uses positive, two-sided SPY quotes with a nonzero spread, 15–90 calendar days to expiration, and strikes within 10% of the reported underlying close.
+The [options sample](https://historicaldata.net/samples.html) from [HistoricalData.net](https://historicaldata.net/) contains 127 sessions from July to December 2022. The validation uses positive, two-sided SPY quotes with a nonzero spread, 15–90 calendar days to expiration, and strikes within 10% of the reported underlying close.
 
 For each session, expiry, and option type, both models calibrate separately to the midpoint of the strike closest to spot. They then use that volatility to price every other eligible strike in the group. Only groups where both models can calibrate enter the comparison. Rates use the sample's daily Treasury curve, interpolated in maturity and used as a continuous-rate proxy. The base run assumes a constant 1.80% dividend yield and uses 80 CRR steps.
 
@@ -436,6 +438,74 @@ additional breakdowns by strike-to-spot ratio and spread width.
 python3 research/quote_budget.py /path/to/options_sample_2022H2 /tmp/spy-2024.csv --qqq-2025 /tmp/qqq-2025.csv --baselines
 ```
 
+### Additional historical samples
+
+Four more samples from the same archive use the same filters, nine
+anchors, rate convention and dividend yields (SPY 1.80%, QQQ 0.60%).
+The 2023 sessions do not overlap the dates in the note. QQQ 2024 and SPY
+2025 reuse calendar periods studied on the other ETF. All four checks
+are retrospective. The SPY 2025 sample ends on December 12.
+
+| Sample | Sessions | Strike groups scored / filtered | Held-out strikes | Linear midpoint | Linear IV | Repaired cubic IV | Missing expiry (quotes) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| SPY 2023 | 250 | 3,311 / 3,368 | 134,523 | 34.28% | 81.49% | 92.83% | 32.50% (61,580) |
+| QQQ 2023 | 250 | 3,246 / 3,272 | 106,552 | 44.67% | 97.55% | 99.31% | 32.29% (49,628) |
+| QQQ 2024 | 252 | 3,449 / 3,494 | 110,538 | 48.00% | 97.34% | 99.21% | 38.98% (55,220) |
+| SPY 2025 | 238 | 3,736 / 3,830 | 189,012 | 40.69% | 87.43% | 95.61% | 39.74% (84,831) |
+
+Percentages measure bid–ask coverage. The three strike methods use the
+same held-out quotes. The last column uses separate whole-expiry holdouts
+and total-variance interpolation. The gain over linear IV varies by ETF
+and year. Spread widths and the selected strike populations also vary.
+
+### Calendar checks on adjacent grids
+
+For each session and option type, the test compares consecutive eligible
+nine-anchor grids at the same forward moneyness `K / F`, where
+`F = S exp((r − q) T)`. Under the European model with deterministic
+carry, the price divided by `S exp(−q T)` should be nondecreasing with
+maturity at fixed `K / F`. See [Gatheral and Jacquier, Lemma 2.1](https://arxiv.org/pdf/1204.0646#page=3).
+
+Prices are piecewise linear on each grid before and after strike
+repair. The maximum drop on the common range occurs at a knot of at least
+one curve. Each pair counts once if the drop exceeds `1e-8` in normalized
+price. The last column uses a larger threshold of `0.0001`.
+
+| Sample | Adjacent pairs | Drops before repair | Drops after repair | After repair, over 1 bp |
+| --- | ---: | ---: | ---: | ---: |
+| SPY 2022 | 2,634 | 4 | 3 | 2 |
+| SPY 2024 | 3,463 | 157 | 154 | 75 |
+| QQQ 2025 | 3,209 | 89 | 75 | 61 |
+| SPY 2023 | 2,811 | 62 | 54 | 37 |
+| QQQ 2023 | 2,746 | 7 | 7 | 3 |
+| QQQ 2024 | 2,945 | 24 | 22 | 10 |
+| SPY 2025 | 3,260 | 101 | 92 | 59 |
+
+The strike repair acts on one expiry at a time. Some normalized prices
+still decrease with maturity. These checks on fitted European grids do
+not establish an executable arbitrage in American ETF options.
+
+To reproduce these tables, use the [input files](#reproduce-the-release-figures)
+with DGS3MO covering 2023–2025. Keep each underlying file with its own
+options. The script reuses the strike and expiry experiments. It also
+reports each sample’s date range and matched bootstrap intervals.
+
+```sh
+python3 -m pip install duckdb==1.5.3
+data=/path/to/data
+out=$(mktemp -d)
+for year in 2023 2024 2025; do
+  for ticker in SPY QQQ; do
+    dir=$(printf '%s' "$ticker" | tr '[:upper:]' '[:lower:]')
+    python3 research/prepare_dubach.py "$data/$dir/options_$year.parquet" \
+      "$data/$dir/underlying_prices.parquet" "$data/DGS3MO.csv" "$out/$dir-$year.csv"
+    python3 research/check_period.py "$out/$dir-$year.csv" --ticker "$ticker" > "$out/$dir-$year.json"
+  done
+done
+python3 research/check_period.py "$data/options_sample_2022H2" --ticker SPY > "$out/spy-2022.json"
+echo "$out"
+```
+
 ### Research roadmap
 
 1. **Keep the strike interpolation experiment as the baseline.** Keep calendar
@@ -486,11 +556,11 @@ radii. The reproduction report records the fitted radii.
 ### Reproduce the release figures
 
 For the exact input versions, see the [SHA-256 checksums](research/inputs.sha256).
-The two Parquet pairs come from [archive revision 37f6c45](https://github.com/anahatsingh-ui/options-dataset-hist/tree/37f6c456fe1a4775c875673fb8ef907d5cd2fd66).
+The Parquet files come from [archive revision 37f6c45](https://github.com/anahatsingh-ui/options-dataset-hist/tree/37f6c456fe1a4775c875673fb8ef907d5cd2fd66).
 Keep the SPY and QQQ files in separate directories. Each pair uses its own
 unadjusted `close`. The [DGS3MO series](https://fred.stlouisfed.org/series/DGS3MO)
 uses percentages. Supply `observation_date,DGS3MO` or `DATE,DGS3MO` covering
-both years. The preparation step uses the last available rate on or before
+all years being tested. The preparation step uses the last available rate on or before
 each session. The checksums for the prepared CSVs use DuckDB 1.5.3.
 The [2022 sample](https://historicaldata.net/samples.html) includes its own
 rate curves. The repository contains aggregate results only. The MIT license
