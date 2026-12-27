@@ -35,3 +35,10 @@ jobs:
         run: |
           python -c "from streamlit.testing.v1 import AppTest"
           python -m pytest -q
+      - name: Check dashboard startup
+        run: |
+          python -m streamlit run app.py --server.address 127.0.0.1 --server.headless true --server.port 8501 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 10 --retry-connrefused --retry-delay 1 \
+            --max-time 3 --write-out ' HTTP %{http_code}\n' http://127.0.0.1:8501/_stcore/health
